@@ -63,7 +63,7 @@ export async function isAdmin() {
   const token = await getToken();
   if (!token) return false;
   try {
-    const r = await fetch(`${API}/me`, { headers: { authorization: `Bearer ${token}` } });
+    const r = await fetch(`${API}/me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) }); // a cold or hung Function must not hold the sign-in screen
     const j = await r.json().catch(() => ({}));
     return r.ok && j.ok === true && j.admin === true;
   } catch {
