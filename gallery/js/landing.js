@@ -47,9 +47,21 @@ const html = (s) => { const t = document.createElement('template'); t.innerHTML 
 
 export function renderLanding(view, { onSignIn }) {
   const msg = el('p', { class: 'ld-msg small', role: 'status' });
+  const label = (text, busy) => { cta.replaceChildren(...(busy ? [el('span', { class: 'spinner', 'aria-hidden': 'true' })] : []), text); };
   const cta = el('button', { type: 'button', class: 'btn btn-primary ld-cta', onclick: async () => {
-    cta.disabled = true; msg.textContent = '';
-    try { await onSignIn(); } catch { msg.textContent = 'Sign-in did not finish. Try again.'; } finally { cta.disabled = false; }
+    cta.disabled = true; cta.setAttribute('aria-busy', 'true');
+    msg.className = 'ld-msg small'; msg.textContent = '';
+    label('Opening Google…', true);
+    try {
+      await onSignIn();
+      // Signed in: stay busy. The access check takes over this screen in a moment.
+      label('Signing you in…', true);
+      msg.className = 'ld-msg small is-info'; msg.textContent = 'Checking your account…';
+    } catch (e) {
+      const quiet = e && (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request');
+      msg.textContent = quiet ? '' : e && e.code === 'auth/popup-blocked' ? 'Your browser blocked the sign-in window. Allow pop-ups and try again.' : 'Sign-in did not finish. Try again.';
+      cta.disabled = false; cta.removeAttribute('aria-busy'); label('Sign in with Google', false);
+    }
   } }, 'Sign in with Google');
   view.replaceChildren(el('div', { class: 'ld' },
     el('section', { class: 'ld-hero' },
