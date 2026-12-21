@@ -78,19 +78,23 @@
   min-height: 0;
   padding: 0;
   overflow: hidden;
-  touch-action: pinch-zoom;
+  touch-action: none;   /* pinch, pan and swipes are handled in lightbox.js */
+  user-select: none;
+  -webkit-user-select: none;
 }
 .gp-lightbox.lb-info-open .lb-stage { right: 360px; }
 .gp-lightbox .lb-frame {
   position: relative;
-  overflow: hidden;
+  overflow: visible;   /* face labels may poke out; the stage clips */
   flex: 0 0 auto;
+  transform-origin: 50% 50%;
   max-width: 100%;
   max-height: 100%;
   background-position: center;
   background-size: contain;
   background-repeat: no-repeat;
 }
+.gp-lightbox .lb-frame.lb-anim { transition: transform var(--dur) var(--ease); }
 .gp-lightbox .lb-frame > img {
   display: block;
   width: 100%;
@@ -155,25 +159,55 @@
 .gp-lightbox .lb-fix summary { display: list-item; min-height: 44px; align-content: center; cursor: pointer; }
 .gp-lightbox .lb-fix-body { display: grid; gap: 12px; padding-top: 12px; }
 .gp-lightbox .lb-panel :is(.btn, .input, .chip) { min-height: 44px; }
-.gp-lightbox .faces { position: absolute; inset: 0; pointer-events: none; }
+.gp-lightbox .faces { position: absolute; inset: 0; pointer-events: none; --zoom: 1; }
 .gp-lightbox .faces[hidden] { display: none; }
-.gp-lightbox .face { position: absolute; border: 2px solid var(--face-line); pointer-events: auto; }
+/* Borders and labels are divided by the zoom so they stay thin and readable when the photo is scaled up. */
+.gp-lightbox .face { position: absolute; border: calc(2px / var(--zoom, 1)) solid var(--face-line); pointer-events: auto; transition: opacity var(--dur-fast) var(--ease); }
+.gp-lightbox .face::before { content: ''; position: absolute; inset: -8px; }   /* bigger tap area around small faces */
 .gp-lightbox .face-cand { border-style: dashed; pointer-events: none; }
-.gp-lightbox .face-label { position: absolute; top: 100%; left: 0; padding: 4px 8px; background: var(--scrim); color: var(--lb-ink); white-space: nowrap; font-size: var(--fs-small); }
-.gp-lightbox .face-label.above { top: auto; bottom: 100%; }
+.gp-lightbox .face-cand::before { display: none; }
+.gp-lightbox .face-label {
+  position: absolute; top: 100%; left: 0; padding: 4px 8px; background: var(--scrim); color: var(--lb-ink);
+  white-space: nowrap; font-size: var(--fs-small); transform: scale(calc(1 / var(--zoom, 1))); transform-origin: 0 0;
+}
+.gp-lightbox .face-label.above { top: auto; bottom: 100%; transform-origin: 0 100%; }
+.gp-lightbox .face-label.right { left: auto; right: 0; transform-origin: 100% 0; }
+.gp-lightbox .face-label.above.right { transform-origin: 100% 100%; }
+.gp-lightbox .faces.has-sel .face:not(.is-sel) { opacity: .35; }
+.gp-lightbox .face.is-sel { border-color: var(--lb-ink); box-shadow: 0 0 0 calc(2px / var(--zoom, 1)) var(--face-line); }
+.gp-lightbox .lb-pill {
+  position: absolute; top: 10px; left: 50%; z-index: 3; transform: translateX(-50%); max-width: calc(100% - 120px);
+  padding: 8px 16px; border-radius: 999px; background: var(--scrim); color: var(--lb-ink); text-decoration: none;
+  font-size: var(--fs-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 36px; box-sizing: border-box;
+}
+.gp-lightbox .lb-pill[hidden] { display: none; }
+.gp-lightbox .lb-zoom-btn { display: none; }
+.gp-lightbox .lb-find { width: 100%; margin-bottom: 8px; }
+.gp-lightbox .lb-find-list { display: grid; gap: 4px; padding: 0; margin: 0 0 8px; list-style: none; }
+.gp-lightbox .lb-find-hit { width: 100%; justify-content: flex-start; gap: 8px; text-align: left; border-radius: 24px; }
+.gp-lightbox .lb-find-hit .avatar { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; object-fit: cover; }
+.gp-lightbox .lb-people .lb-person-row { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.gp-lightbox .lb-locate { width: 44px; padding: 0; border-radius: 50%; }
+.gp-lightbox .lb-locate svg { width: 18px; height: 18px; }
 .gp-lightbox .lb-title:focus { outline: none; }   /* the title only takes focus from script, to announce the photo */
 @media (hover: hover) and (pointer: fine) {
+  .gp-lightbox .lb-zoom-btn { display: inline-flex; }
   .gp-lightbox.lb-idle .lb-toolbar,
   .gp-lightbox.lb-idle .lb-arrow { opacity: 0; pointer-events: none; }
   .gp-lightbox.lb-idle .lb-toolbar:focus-within,
   .gp-lightbox.lb-idle .lb-arrow:focus-visible { opacity: 1; pointer-events: auto; }
 }
+@media (pointer: coarse), (max-width: 700px) {
+  .gp-lightbox .face-label { display: none; }   /* labels collide on small screens; a tap shows one name pill instead */
+}
+@media (max-width: 900px) {
+  .gp-lightbox .lb-panel { inset: auto 0 0; width: 100%; max-height: 58dvh; border-radius: 20px 20px 0 0; transform: translateY(100%); }
+  .gp-lightbox.lb-info-open .lb-stage { right: 0; bottom: 58dvh; }
+}
 @media (max-width: 700px) {
   .gp-lightbox .lb-toolbar { gap: 2px; padding-right: 8px; padding-left: 8px; }
   .gp-lightbox .lb-title { font-size: 14px; }
   .gp-lightbox .lb-position { display: none; }
-  .gp-lightbox .lb-panel { inset: auto 0 0; width: 100%; max-height: 58%; border-radius: 20px 20px 0 0; transform: translateY(100%); }
-  .gp-lightbox.lb-info-open .lb-stage { right: 0; bottom: 58%; }
   .gp-lightbox .lb-prev { left: 8px; }
   .gp-lightbox .lb-next { right: 8px; }
 }

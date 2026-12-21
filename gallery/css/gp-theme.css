@@ -74,7 +74,6 @@ body > p[role="note"] a { color: var(--accent-ink); text-decoration: underline; 
 .seg button[aria-pressed="true"] { color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--control); }
 .empty { padding: 64px 24px; text-align: center; color: var(--muted); line-height: 1.6; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#view h1:focus-visible, .rv-card h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 1000px) {
   .side { flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px; }
   .side > .nav { flex-basis: 100%; order: 3; }
@@ -87,8 +86,13 @@ body > p[role="note"] a { color: var(--accent-ink); text-decoration: underline; 
     background: var(--surface); border-top: 1px solid var(--border);
     padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); gap: 4px;
   }
-  .side > .nav a { min-height: 44px; flex: 1 0 auto; justify-content: center; padding: 0 14px; }
-  .side > .nav svg { display: none; }
+  .side > .nav { overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+  .side > .nav::-webkit-scrollbar { display: none; }
+  .side > .nav a { flex: 1 0 64px; flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 4px 6px; font-size: 11px; line-height: 1.2; scroll-snap-align: start; }
+  .side > .nav svg { display: block; width: 20px; height: 20px; }
+  .side > .nav a[aria-current="page"] { text-decoration: none; }
+  .side > .nav .count, .side > .nav .pill { position: absolute; transform: translate(14px, -14px); margin: 0; }
+  .side > .nav a { position: relative; }
   .side-foot { gap: 0; }
   .side-foot .btn { padding-inline: 8px; font-size: 12px; }
   .main { padding: 20px 16px calc(88px + env(safe-area-inset-bottom)); }
