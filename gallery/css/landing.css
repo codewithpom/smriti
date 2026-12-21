@@ -20,6 +20,15 @@
 .ld-lock { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
 .ld-lock svg, .ld-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ld-msg { margin: 10px 0 0; min-height: 1.2em; color: var(--negative); }
+.ld-msg.is-info { color: var(--muted); }
+.ld-cta[aria-busy="true"] { opacity: .85; cursor: progress; }
+
+/* shared spinner for the sign-in and access-check waits */
+.spinner { display: inline-block; width: 1em; height: 1em; margin-right: .5em; vertical-align: -.15em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.checking { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18vh 0; color: var(--muted); text-align: center; }
+.checking .spinner { width: 28px; height: 28px; margin: 0; border-width: 3px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 /* hero art */
 .ld-visual { display: grid; place-items: center; }

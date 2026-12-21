@@ -147,7 +147,17 @@ function showGate(acc) {
   }
 }
 
+// Shown while the first access check is in flight (page load, or right after sign-in), so the old screen never lingers.
+function showChecking() {
+  document.body.classList.remove('is-landing');
+  current?.inst?.unmount?.();
+  current = null;
+  view.replaceChildren(el('div', { class: 'checking', role: 'status' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), el('p', { text: 'Checking your access…' })));
+  setNav('');
+}
+
 async function route() {
+  if (!access && !REVIEW) showChecking();
   const acc = await checkAccess();
   setRoles(acc);
   document.body.classList.toggle('is-landing', acc.state === 'signed-out'); // landing hides the nav: nothing to open yet
