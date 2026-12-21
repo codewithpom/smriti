@@ -89,15 +89,37 @@ let access = null; // cached check, cleared on every sign-in/out and on "Check a
 function firstUser() {
   return new Promise((resolve) => { const off = onUser((u) => { off(); resolve(u); }); });
 }
+// The slow part is two network round trips (the /api/me admin check and the Firestore profile), so they run together.
+async function verifyAccess(user) {
+  const [adminRes, profRes] = await Promise.allSettled([isAdmin(), currentProfile()]);
+  if (adminRes.status === 'fulfilled' && adminRes.value) return { state: 'ok', admin: true }; // admins need no roster entry (the Function checks ADMIN_EMAILS)
+  if (profRes.status === 'rejected') throw profRes.reason;
+  const p = profRes.value;
+  if (!p) return { state: 'invalid' };
+  if (p.status !== 'approved') return { state: p.status === 'blocked' ? 'blocked' : 'pending' };
+  return { state: 'ok', admin: false };
+}
+
+// Last known good result per account. It only decides what the app shows while the real check runs; every photo and
+// data request is still authorised by the server, so a stale cache cannot expose anything.
+const CACHE_KEY = 'smriti.access';
+const readCache = (uid) => { try { const c = JSON.parse(ls.get(CACHE_KEY)); return c && c.uid === uid && c.state === 'ok' ? c : null; } catch { return null; } };
+const writeCache = (uid, a) => { try { if (a.state === 'ok') ls.set(CACHE_KEY, JSON.stringify({ uid, state: 'ok', admin: !!a.admin })); else ls.set(CACHE_KEY, ''); } catch { /* storage unavailable */ } };
+
 async function computeAccess() {
   try {
     const user = await firstUser();
-    if (!user) return { state: 'signed-out' };
-    if (await isAdmin()) return { state: 'ok', admin: true }; // admins need no roster entry (the Function checks ADMIN_EMAILS)
-    const p = await currentProfile();
-    if (!p) return { state: 'invalid' };
-    if (p.status !== 'approved') return { state: p.status === 'blocked' ? 'blocked' : 'pending' };
-    return { state: 'ok', admin: await isAdmin() };
+    if (!user) { writeCache('', { state: 'signed-out' }); return { state: 'signed-out' }; }
+    const cached = readCache(user.uid);
+    const real = verifyAccess(user).then((a) => { writeCache(user.uid, a); return a; });
+    if (!cached) return await real;
+    // Returning member: open the app now, confirm in the background, and only redraw if the answer changed.
+    real.then((a) => {
+      if (a.state === cached.state && !!a.admin === !!cached.admin) return;
+      access = Promise.resolve(a);
+      route();
+    }, () => { /* keep the cached view; the next sign-in event re-checks */ });
+    return { state: 'ok', admin: cached.admin };
   } catch (error) {
     return { state: 'error', error };
   }
