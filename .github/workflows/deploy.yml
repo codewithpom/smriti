@@ -1,0 +1,43 @@
+name: deploy
+# Auto-deploy for the site. Production publishing runs from automation/scan (see scan.yml), so a push to main:
+#   1. merges main into automation/scan, then
+#   2. dispatches scan.yml there with deploy_only (publish site + Functions, no photo scan).
+# No secrets are read here; the publish step in scan.yml holds them. If the merge conflicts the job fails
+# and nothing is deployed: resolve it by merging main into automation/scan by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gallery/**"
+      - "!gallery/demo/**"
+      - "!gallery/tests/**"
+      - "!gallery/pipeline/test_*.py"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: automation/scan
+          fetch-depth: 0
+      - name: Merge main into automation/scan
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit origin/main
+          git push origin HEAD:automation/scan
+      - name: Dispatch publish on automation/scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run scan.yml --ref automation/scan -f deploy_only=true
