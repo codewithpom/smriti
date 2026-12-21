@@ -63,6 +63,9 @@ button.row { border: 0; background: none; text-align: left; }
 .disclosure summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; font-weight: 600; }
 @media (pointer: coarse) {
   .btn, .chip, .input, .seg button, .check, .nav a, .nav button { min-height: var(--hit); }
+  .input, select, textarea { font-size: 16px; }   /* iOS Safari zooms the page on focus below 16px */
+  .fr-range input { min-height: var(--hit); }
+  .graph-box { height: 52dvh; }   /* leaves room above and below to scroll the page past the touch-capturing canvas */
 }
 
 /* ---- Shell additions ---- */
@@ -97,39 +100,10 @@ button.row { border: 0; background: none; text-align: left; }
 .tile img { width: 100%; height: 100%; object-fit: cover; transition: opacity var(--dur-fast) var(--ease); }
 .tile:hover img { opacity: 0.9; }
 
-/* ---- Lightbox ---- */
-.lb { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr) 340px; background: var(--overlay); }
-.lb-stage { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; }
-.lb-frame { position: relative; flex: none; background-size: cover; background-position: center; }
-.lb-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.lb-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: var(--hit); height: var(--hit); padding: 0; }
-.lb-prev { left: 12px; }
-.lb-next { right: 12px; }
-.lb-panel { background: var(--surface); color: var(--text); overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
-.lb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.lb-close { width: var(--hit); padding: 0; }
-.lb-title { font-size: 28px; }
-.lb-title a:hover { text-decoration: underline; }
-.lb-panel h2 { margin-bottom: 8px; }
-.lb-panel .row { min-height: var(--hit); padding: 4px; }
-.lb-fix summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; color: var(--muted); }
-.lb-fix-body { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-bottom: 8px; }
-.lb-fix-body .input { flex: 1 1 160px; }
-.lb-fix-body p { flex: 0 0 100%; }
-.faces { position: absolute; inset: 0; }
+/* ---- Review face boxes (the photo viewer's own styles live in gp-lightbox.css) ---- */
 .face { position: absolute; border: 2px solid var(--face-line, #d92d20); border-radius: 2px; } /* red so boxes stand out on any photo */
 .face-cand { border-style: dashed; }
 a.face:hover, a.face:focus-visible { background: var(--accent-soft); opacity: 0.85; }
-.face-label {
-  position: absolute; left: -2px; top: 100%; margin-top: 4px; padding: 1px 6px; border-radius: 3px;
-  background: var(--face-line, #d92d20); color: #fff; font-size: var(--fs-small); font-weight: 500; white-space: nowrap;
-}
-.face-label.above { top: auto; bottom: 100%; margin: 0 0 4px; }
-@media (max-width: 860px) {
-  .lb { display: block; overflow-y: auto; }
-  .lb-stage { height: 62dvh; }
-  .lb-panel { overflow: visible; min-height: 38dvh; }
-}
 
 /* ---- People ---- */
 .people-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }

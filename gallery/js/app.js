@@ -225,6 +225,9 @@ function closeMenu() { if (menu.hidden) return; menu.hidden = true; menuBtn.setA
 function init() {
   $('#menu-nav').replaceChildren(...[...$('#nav').children].map((c) => c.cloneNode(true)));
   $('#menu-foot').replaceChildren(...[...$('#side-foot').children].map((c) => c.cloneNode(true)));
+  // Sticky month titles sit under the real header, whatever height it has at this width.
+  const side = $('.side');
+  if (side) new ResizeObserver(() => document.documentElement.style.setProperty('--header-h', side.offsetHeight + 'px')).observe(side);
   menuBtn.addEventListener('click', () => (menu.hidden ? openMenu() : closeMenu()));
   $('#menu-close').addEventListener('click', () => { closeMenu(); menuBtn.focus(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { closeMenu(); menuBtn.focus(); } });
