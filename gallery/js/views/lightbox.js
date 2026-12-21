@@ -3,7 +3,8 @@ import { el, label, imgUrl, cssUrl, avatar, postJSON, SAVE_FAIL, icon, ICON } fr
 import { link } from '../filters.js';
 
 let root = null, ui = null, ctx = null, cur = null, order = [], pos = 0, ro = null, prevFocus = null;
-let showFaces = false, infoOpen = false, idleTimer = null, touchStart = null;
+let showFaces = false, infoOpen = false, idleTimer = null;
+let selFace = null; // person id of the face picked by tap, search or locate
 let bodyOverflow = '', shellInert = false;
 
 export const isOpen = () => !!root;
@@ -29,7 +30,8 @@ export function close() {
   if (prevFocus?.isConnected) prevFocus.focus?.({ preventScroll: true });
   prevFocus = null;
   infoOpen = false;
-  touchStart = null;
+  gestures.clear();
+  selFace = null;
 }
 
 function control(name, drawing, action, extra = {}) {
@@ -45,8 +47,10 @@ function build() {
   ui.frame = el('div', { class: 'lb-frame' });
   ui.prev = control('Previous photo', ICON.left, () => step(-1), { class: 'btn lb-control lb-arrow lb-prev' });
   ui.next = control('Next photo', ICON.right, () => step(1), { class: 'btn lb-control lb-arrow lb-next' });
-  ui.stage = el('div', { class: 'lb-stage', ontouchstart: startTouch, ontouchend: endTouch,
-    ontouchcancel: () => { touchStart = null; }, ondblclick: toggleZoom }, ui.frame, ui.prev, ui.next);
+  ui.pill = el('a', { class: 'lb-pill', hidden: true });
+  ui.stage = el('div', { class: 'lb-stage', onpointerdown: gDown, onpointermove: gMove, onpointerup: gUp,
+    onpointercancel: gCancel }, ui.frame, ui.pill, ui.prev, ui.next);
+  ui.stage.addEventListener('wheel', onWheel, { passive: false });
   ui.title = el('h1', { class: 'lb-title', tabindex: '-1' });
   ui.pos = el('span', { class: 'lb-position', role: 'status', 'aria-live': 'polite' });
   ui.close = control('Close photo', ICON.left, () => ctx.closeLightbox());
@@ -54,7 +58,10 @@ function build() {
     { 'aria-pressed': 'false', 'aria-keyshortcuts': 'F' });
   ui.infoBtn = control('Photo information (I)', 'M8 7v5M8 4v.2M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1', () => toggleInfo(),
     { 'aria-expanded': 'false', 'aria-controls': 'lb-info', 'aria-keyshortcuts': 'I' });
-  ui.bar = el('header', { class: 'lb-toolbar' }, ui.close, ui.title, ui.pos, ui.facesBtn, ui.infoBtn);
+  ui.zoomOut = control('Zoom out (-)', 'M3.5 8h9', () => zoomBy(1 / 1.6), { class: 'btn lb-control lb-zoom-btn', 'aria-keyshortcuts': '-' });
+  ui.zoomIn = control('Zoom in (+)', 'M3.5 8h9M8 3.5v9', () => zoomBy(1.6), { class: 'btn lb-control lb-zoom-btn', 'aria-keyshortcuts': '+' });
+  ui.zoomReset = control('Reset zoom (0)', 'M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 2.5v3h3', () => resetView(true), { class: 'btn lb-control', hidden: true, 'aria-keyshortcuts': '0' });
+  ui.bar = el('header', { class: 'lb-toolbar' }, ui.close, ui.title, ui.pos, ui.zoomOut, ui.zoomIn, ui.zoomReset, ui.facesBtn, ui.infoBtn);
   ui.date = el('p');
   ui.scene = el('p');
   ui.alt = el('p', { class: 'lb-description' });
@@ -66,7 +73,11 @@ function build() {
   const fix = el('details', { class: 'lb-fix' },
     el('summary', { text: 'Where was this taken? Not right?' }),
     el('div', { class: 'lb-fix-body' }, ui.sel, el('button', { type: 'button', class: 'btn', onclick: saveScene }, 'Save'), ui.status));
-  ui.peopleWrap = el('section', {}, el('h2', { text: 'People' }), ui.people, ui.unknown);
+  ui.find = el('input', { type: 'search', class: 'input lb-find', placeholder: 'Find someone in this photo', 'aria-label': 'Find a person in this photo',
+    autocomplete: 'off', oninput: runFind, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); ui.findList.querySelector('button')?.click(); } } });
+  ui.findList = el('ul', { class: 'plain lb-find-list' });
+  ui.findMsg = el('p', { class: 'muted small', role: 'status' });
+  ui.peopleWrap = el('section', {}, el('h2', { text: 'People' }), ui.find, ui.findList, ui.findMsg, ui.people, ui.unknown);
   ui.tagsWrap = el('section', {}, el('h2', { text: 'Tags' }), ui.tags);
   ui.panel = el('aside', { class: 'lb-panel', id: 'lb-info', 'aria-label': 'Photo information', 'aria-hidden': 'true', inert: true },
     el('div', { class: 'lb-head' }, el('h2', { text: 'Info' }),
@@ -106,34 +117,121 @@ function toggleInfo(value = !infoOpen) {
   activity();
 }
 
-// Double-click or double-tap zooms the photo in about the tapped point and back out. While zoomed, swipes are ignored.
-let zoomed = false, lastTap = 0, lastZoom = 0;
-function toggleZoom(e) {
-  const img = ui.frame.querySelector('img');
-  if (!img || e.target.closest('a,button') || Date.now() - lastZoom < 400) return; // touch double-tap also fires dblclick
-  lastZoom = Date.now();
-  zoomed = !zoomed;
-  const r = img.getBoundingClientRect();
-  img.style.transformOrigin = `${((e.clientX - r.left) / r.width) * 100}% ${((e.clientY - r.top) / r.height) * 100}%`;
-  img.style.transform = zoomed ? 'scale(2.4)' : '';
-  img.classList.toggle('lb-zoomed', zoomed);
-}
-function resetZoom() { zoomed = false; }
+// ---- zoom and pan: pinch, drag, double-tap, wheel and keys. All of it moves .lb-frame, so the face boxes follow the photo.
+const view = { s: 1, x: 0, y: 0 };
+const MAX_ZOOM = 6;
+const gestures = new Map(); // pointerId -> {x, y}
+let pinch = null, tap = null, lastTap = null, swipe = null, panning = false;
+const coarse = () => matchMedia('(pointer: coarse)').matches;
 
-function startTouch(e) {
-  if (e.touches.length === 1 && Date.now() - lastTap < 300) { toggleZoom(e.touches[0] && { target: e.target, clientX: e.touches[0].clientX, clientY: e.touches[0].clientY }); lastTap = 0; touchStart = null; return; }
-  if (e.touches.length === 1) lastTap = Date.now();
-  touchStart = e.touches.length === 1 && !zoomed && !e.target.closest('a,button')
-    ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+function clampView() {
+  if (!ui) return;
+  const stage = ui.stage.getBoundingClientRect();
+  const fw = ui.frame.offsetWidth * view.s, fh = ui.frame.offsetHeight * view.s;
+  const mx = Math.max(0, (fw - stage.width) / 2), my = Math.max(0, (fh - stage.height) / 2);
+  view.x = Math.max(-mx, Math.min(mx, view.x));
+  view.y = Math.max(-my, Math.min(my, view.y));
+  if (view.s <= 1) { view.s = 1; view.x = 0; view.y = 0; }
+}
+function applyView(animate = false) {
+  if (!ui) return;
+  clampView();
+  ui.frame.classList.toggle('lb-anim', animate);
+  ui.frame.style.transform = view.s === 1 ? '' : `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+  ui.frame.style.setProperty('--zoom', view.s);
+  root.classList.toggle('lb-zoomed', view.s > 1);
+  ui.zoomReset.hidden = view.s <= 1;
+  ui.zoomIn.disabled = view.s >= MAX_ZOOM;
+  ui.zoomOut.disabled = view.s <= 1;
+}
+// Zoom to `next` keeping the point (cx, cy), given in client coordinates, where it is on screen.
+function zoomAt(next, cx, cy, animate) {
+  next = Math.max(1, Math.min(MAX_ZOOM, next));
+  const r = ui.stage.getBoundingClientRect();
+  const dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+  const k = next / view.s;
+  view.x = dx - k * (dx - view.x);
+  view.y = dy - k * (dy - view.y);
+  view.s = next;
+  applyView(animate);
+}
+function zoomBy(factor) {
+  const r = ui.stage.getBoundingClientRect();
+  zoomAt(view.s * factor, r.left + r.width / 2, r.top + r.height / 2, true);
+}
+function resetView(animate = false) { view.s = 1; view.x = 0; view.y = 0; if (ui) applyView(animate); }
+
+function onWheel(e) {
+  e.preventDefault();
+  zoomAt(view.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX, e.clientY, false);
 }
 
-function endTouch(e) {
-  const start = touchStart;
-  touchStart = null;
-  if (!start || e.touches.length || e.changedTouches.length !== 1) return;
-  const dx = e.changedTouches[0].clientX - start.x, dy = e.changedTouches[0].clientY - start.y;
+function gDown(e) {
+  if (e.target.closest('.lb-arrow,.lb-pill')) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  gestures.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gestures.size === 1) {
+    tap = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false };
+    swipe = { x: e.clientX, y: e.clientY };
+  } else {
+    tap = null; swipe = null;
+    if (gestures.size === 2) {
+      const [a, b] = [...gestures.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+    }
+  }
+}
+function gMove(e) {
+  const g = gestures.get(e.pointerId);
+  if (!g) return;
+  const dx = e.clientX - g.x, dy = e.clientY - g.y;
+  g.x = e.clientX; g.y = e.clientY;
+  if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap.moved = true;
+  if (gestures.size === 2 && pinch) {
+    const [a, b] = [...gestures.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    if (!ui.stage.hasPointerCapture(e.pointerId)) for (const id of gestures.keys()) ui.stage.setPointerCapture(id);
+    zoomAt(view.s * (d / pinch.d), (a.x + b.x) / 2, (a.y + b.y) / 2, false);
+    pinch.d = d;
+    view.x += dx / 2; view.y += dy / 2; // follow the midpoint while pinching
+    applyView();
+  } else if (gestures.size === 1 && view.s > 1 && tap?.moved) {
+    if (!ui.stage.hasPointerCapture(e.pointerId)) ui.stage.setPointerCapture(e.pointerId);
+    panning = true;
+    view.x += dx; view.y += dy;
+    applyView();
+  }
+}
+function gUp(e) {
+  const had = gestures.delete(e.pointerId);
+  if (!had) return;
+  if (gestures.size < 2) pinch = null;
+  if (gestures.size) { tap = null; swipe = null; return; }
+  const wasPanning = panning;
+  panning = false;
+  const t = tap, sw = swipe;
+  tap = null; swipe = null;
+  if (wasPanning) return;
+  if (t && !t.moved && Date.now() - t.t < 350) {
+    if (lastTap && Date.now() - lastTap.t < 320 && Math.hypot(lastTap.x - e.clientX, lastTap.y - e.clientY) < 32) {
+      lastTap = null;
+      if (!e.target.closest('.lb-arrow')) zoomAt(view.s > 1 ? 1 : 2.5, e.clientX, e.clientY, true);
+    } else {
+      lastTap = { x: e.clientX, y: e.clientY, t: Date.now() };
+      if (!e.target.closest('.face') && selFace) selectFace(null); // tap on empty photo clears the selection
+    }
+    return;
+  }
+  // Swipes only change photo at 1x, so a pan never skips ahead.
+  if (!sw || view.s > 1 || e.pointerType === 'mouse') return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
   else if (dy > 50 && dy > Math.abs(dx) * 1.5) ctx.closeLightbox();
+}
+function gCancel(e) {
+  gestures.delete(e.pointerId);
+  if (gestures.size < 2) pinch = null;
+  if (!gestures.size) { tap = null; swipe = null; panning = false; }
 }
 
 // Date-only values are local calendar dates, never invented midnight timestamps.
@@ -168,8 +266,12 @@ function peopleInfo(p) {
     const image = avatar(person, 'avatar-sm');
     image.setAttribute('width', '32'); image.setAttribute('height', '32');
     const name = person.name || (person.reg_no ? 'Reg ' + person.reg_no : person.id);
-    return el('li', {}, el('a', { class: 'lb-person', href: '#/person/' + encodeURIComponent(person.id) },
-      image, el('span', { text: (maybe ? 'Maybe: ' : '') + name })));
+    const here = faceFor(person.id);
+    return el('li', { class: 'lb-person-row' },
+      el('a', { class: 'lb-person', href: '#/person/' + encodeURIComponent(person.id) },
+        image, el('span', { text: (maybe ? 'Maybe: ' : '') + name })),
+      here && el('button', { type: 'button', class: 'btn lb-locate', 'aria-label': `Show ${name} in the photo`, title: 'Show in photo',
+        onclick: () => locate(person.id) }, icon('M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5')));
   });
   ui.people.replaceChildren(...chips);
   unknown += Math.max(0, (Number(p.n_faces) || 0) - p.faces.length);
@@ -186,6 +288,16 @@ function fit() {
   if (h > r.height) { h = r.height; w = h * a; }
   ui.frame.style.width = w + 'px';
   ui.frame.style.height = h + 'px';
+  applyView();
+}
+
+function personName(person) { return person.name || (person.reg_no ? 'Reg ' + person.reg_no : person.id); }
+
+// The face box for a person in the open photo (named faces first, then candidates), or null.
+function faceFor(personId) {
+  if (!cur) return null;
+  const mine = cur.faces.filter((f) => f.bbox && f.person === personId && ['confirmed', 'high', 'candidate'].includes(f.status));
+  return mine.find((f) => f.status !== 'candidate') || mine[0] || null;
 }
 
 function facesLayer(p) {
@@ -198,13 +310,76 @@ function facesLayer(p) {
     const style = { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' };
     const person = named && f.person ? ctx.store.peopleById.get(f.person) : null;
     if (person) {
-      layer.append(el('a', { class: 'face', href: '#/person/' + encodeURIComponent(person.id), style },
-        el('span', { class: 'face-label' + (y + h > 0.88 ? ' above' : ''), text: person.name })));
+      const label = el('span', { class: 'face-label' + (y + h > 0.88 ? ' above' : '') + (x + w > 0.7 ? ' right' : ''), text: person.name });
+      const box = el('a', { class: 'face', href: '#/person/' + encodeURIComponent(person.id), style, 'data-pid': person.id }, label);
+      // Touch: the first tap names the face, a second tap on the same face opens the person.
+      box.addEventListener('click', (e) => {
+        if (!coarse() || selFace === person.id) return;
+        e.preventDefault();
+        selectFace(person.id);
+      });
+      layer.append(box);
     } else if (!named) {
       layer.append(el('div', { class: 'face face-cand', style, 'aria-hidden': 'true' }));
     }
   }
   return layer;
+}
+
+// One face is "selected" at a time: it is highlighted, the rest dim, and its name shows in a pill that cannot collide with other labels.
+function selectFace(personId) {
+  selFace = personId;
+  const person = personId && ctx.store.peopleById.get(personId);
+  ui.faces.classList.toggle('has-sel', !!person);
+  ui.faces.querySelectorAll('.face').forEach((n) => n.classList.toggle('is-sel', !!person && n.dataset.pid === personId));
+  ui.pill.hidden = !person;
+  if (person) {
+    ui.pill.textContent = personName(person);
+    ui.pill.href = '#/person/' + encodeURIComponent(person.id);
+  }
+}
+
+// Show a person's face: outlines on, face selected, and zoomed to fill about a third of the visible photo area.
+function locate(personId) {
+  const face = faceFor(personId);
+  if (!face || !ui) return false;
+  if (!showFaces) toggleFaces();
+  selectFace(personId);
+  if (infoOpen && matchMedia('(max-width: 900px)').matches) toggleInfo(false); // the sheet would cover the face
+  const [x, y, w, h] = face.bbox;
+  const stage = ui.stage.getBoundingClientRect();
+  const fw = ui.frame.offsetWidth, fh = ui.frame.offsetHeight;
+  const next = Math.max(1.6, Math.min(5, (0.35 * Math.min(stage.width, stage.height)) / Math.max(w * fw, h * fh)));
+  view.s = next;
+  view.x = -(x + w / 2 - 0.5) * fw * next;
+  view.y = -(y + h / 2 - 0.5) * fh * next;
+  applyView(true);
+  return true;
+}
+
+// "Find someone in this photo": searches only the people detected here, and says so when a real person is not.
+function runFind() {
+  const q = ui.find.value.trim().toLowerCase();
+  ui.findList.replaceChildren();
+  ui.findMsg.textContent = '';
+  if (!q || !cur) return;
+  const here = new Map();
+  for (const f of cur.faces) {
+    const person = f.bbox && f.person && ['confirmed', 'high', 'candidate'].includes(f.status) && ctx.store.peopleById.get(f.person);
+    if (person) here.set(person.id, person);
+  }
+  const hit = (person) => personName(person).toLowerCase().includes(q) || String(person.reg_no || '').includes(q);
+  const found = [...here.values()].filter(hit).sort((a, b) => personName(a).localeCompare(personName(b)));
+  ui.findList.replaceChildren(...found.map((person) => {
+    const image = avatar(person, 'avatar-sm');
+    image.setAttribute('width', '32'); image.setAttribute('height', '32');
+    return el('li', {}, el('button', { type: 'button', class: 'btn lb-find-hit', onclick: () => locate(person.id) }, image, el('span', { text: personName(person) })));
+  }));
+  if (found.length) { ui.findMsg.textContent = ''; return; }
+  const elsewhere = ctx.store.people.find(hit);
+  ui.findMsg.textContent = elsewhere
+    ? `${personName(elsewhere)} is not recognised in this photo.`
+    : 'No one by that name in this photo.';
 }
 
 function show(id) {
@@ -224,7 +399,9 @@ function show(id) {
     width: p.w || p.tw || 1, height: p.h || p.th || 1 });
   image.addEventListener('load', () => image.classList.add('lb-loaded'), { once: true });
   if (image.complete) image.classList.add('lb-loaded');
-  resetZoom();
+  resetView();
+  selFace = null;
+  ui.pill.hidden = true;
   ui.frame.replaceChildren(image, ui.faces);
   fit();
 
@@ -237,7 +414,9 @@ function show(id) {
   ui.alt.textContent = p.alt || '';
   ui.alt.hidden = !p.alt;
   ui.facesBtn.setAttribute('aria-pressed', String(showFaces));
+  ui.find.value = '';
   peopleInfo(p);
+  runFind();
 
   const tags = [...new Set([...p.activity, ...p.objects, ...p.mood])];
   ui.tags.replaceChildren(...tags.map((t) => el('a', { class: 'chip', href: link({ tag: [t] }), text: label(t) })));
@@ -264,6 +443,7 @@ function toggleFaces() {
   showFaces = !showFaces;
   ui.faces.hidden = !showFaces;
   ui.facesBtn.setAttribute('aria-pressed', String(showFaces));
+  if (!showFaces) selectFace(null);
 }
 
 async function saveScene() {
@@ -276,12 +456,15 @@ async function saveScene() {
 
 function onKey(e) {
   activity();
-  if (e.key === 'Escape') { e.preventDefault(); if (infoOpen) toggleInfo(false); else ctx.closeLightbox(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); if (selFace) selectFace(null); else if (infoOpen) toggleInfo(false); else ctx.closeLightbox(); return; }
   if (e.key === 'Tab') { trap(e); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest && e.target.closest('select,input,textarea')) return;
   if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
+  else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(1.4); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(1 / 1.4); }
+  else if (e.key === '0') { e.preventDefault(); resetView(true); }
   else if (!e.repeat && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); toggleFaces(); }
   else if (!e.repeat && (e.key === 'i' || e.key === 'I')) { e.preventDefault(); toggleInfo(); }
 }
