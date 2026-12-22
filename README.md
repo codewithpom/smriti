@@ -25,7 +25,7 @@ If that sounds like something you'd like to help with, you're very welcome. See 
 - **Automatic ingest on GitHub Actions.** An upload triggers the `scan` workflow, which only processes new photos. Each upload shows its progress live: queued, processing (stage x of y), waiting for approval, live.
 - **Duplicate detection.** Each photo gets a perceptual hash (DCT pHash), computed identically in the browser and the pipeline. The upload page warns about photos already in the archive before anything is sent, and the pipeline drops duplicates. Existing duplicates in the archive are hidden without being deleted.
 - **Storage switch.** Workers KV (free, no card, 1 GB) or R2 (free up to 10 GB, card on file), chosen with a radio button in Admin > Ingest. "Copy data now" migrates every key and verifies it.
-- **Crowd review.** Students answer short questions ("Is this Asha?", "Where was this taken?"). A weighted vote settles each one and disputes go to an admin.
+- **Crowd review.** Students answer short questions ("Is this Asha?", "Where was this taken?"). A weighted vote settles each one and disputes go to an admin. They can add a missing student or staff member, or mark a face as an unknown Maharaj or unknown staff.
 - **Google sign-in, locked to the batch.** Only verified `rkmv<registration number>@gmail.com` accounts that are on the roster get in. An admin can add emails and block accounts. An admin can also switch on approval mode, so each new student waits to be approved.
 - **Student uploads** with server-side validation and per-student quotas. Photos are processed straight away and published after admin approval.
 - **Admin dashboard.** Manage users, resolve disputes, review uploads, watch per-student stats, export settled answers.
@@ -188,6 +188,7 @@ Photos of minors and face data are the sensitive part, so the rules are strict a
 | A student unblocks or promotes themselves | `users` can only be created for a roster member through Google sign-in, with a server timestamp; only an admin can change `status` (tested) |
 | Students admitted without review | Approval mode in `meta/config`: `auto` (default) approves a roster student on first sign-in; `admin` keeps new users `pending` until an admin approves them (tested) |
 | Vote tampering or ballot stuffing | One doc per `{question}__{uid}`; rules force own uid, approved status, an exact payload shape, answer format and a matching question type. An update must wait 10 seconds after the stored vote, which caps update loops (tested) |
+| Junk staff names | `staff_extra` names are visible to approved students at once, with no cap. The crowd is asked to confirm each one, and an admin can delete it (rules tested) |
 | Junk entries in extra people | `people_extra` can only be added for a registration number that is in the roster, so the collection stays roster-sized (every student reads it). New entries stay `pending` until an admin approves them, and only the creator and admins can read pending entries (tested) |
 | Quota exhaustion by one account | Id format and length limits, 50 pending uploads per student, 10 MB streamed upload cap |
 | Forged tokens | Functions verify Firebase ID tokens with WebCrypto against Google's keys: RS256 pinned, `aud`, `iss`, `exp`, `sub` and `email_verified` checked |

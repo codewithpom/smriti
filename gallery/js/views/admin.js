@@ -1,8 +1,32 @@
 import { el, imgUrl } from '../util.js';
 import { getToken, isAdmin, currentProfile } from '../auth.js';
-import { getProgress, listAllVotes, listOverrides, listUsers, saveOverride, saveProgress, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode } from '../admin-data.js';
+import { getProgress, listAllVotes, listOverrides, listUsers, saveOverride, saveProgress, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode, listExtraStaff, setExtraStaffStatus, deleteExtraStaff } from '../admin-data.js';
 
 const TABS = ['Users', 'Disputes', 'Uploads', 'Ingest', 'Stats', 'New people', 'Export'];
+// Crowd answers become the corrections file, and staff added from Review are checked against them.
+// A new name is confirmed when an answer settles on it, and hidden when its own question settles on something else.
+export function buildCorrections(questions, result, overrides, staff) {
+  const faces = { ...result.faces }, scenes = { ...result.scenes };
+  for (const q of questions) {
+    const answer = overrides[q.id];
+    if (!answer || answer === 'skip') continue;
+    if (q.type === 'scene') scenes[q.photo] = answer;
+    else for (const key of q.type === 'cluster' ? q.faces : [`${q.photo}:${q.i}`]) faces[key] = answer;
+  }
+  const answerFor = (q) => (q.type === 'scene' ? scenes[q.photo] : faces[q.type === 'cluster' ? q.faces[0] : `${q.photo}:${q.i}`]);
+  const changes = {};
+  for (const s of staff) {
+    if (s.status !== 'live') continue;
+    const source = questions.find((q) => q.id === s.qid);
+    if (Object.values(faces).includes(s.id)) changes[s.id] = 'confirmed';
+    else if (source && answerFor(source)) changes[s.id] = 'hidden';
+  }
+  const hidden = new Set(staff.filter((s) => (changes[s.id] || s.status) === 'hidden').map((s) => s.id));
+  for (const [key, value] of Object.entries(faces)) if (hidden.has(value)) delete faces[key];
+  const used = new Set(Object.values(faces));
+  return { corrections: { faces, scenes, skipped: [], history: [], staff: staff.filter((s) => used.has(s.id)).map(({ id, name }) => ({ id, name })) }, changes };
+}
+
 const api = async (path, options = {}) => {
   const token = await getToken();
   if (!token) throw new Error('Please sign in again.');
@@ -355,29 +379,40 @@ export function mount(root, ctx) {
           catch (e) { status.textContent = e.message; }
         }), remove));
     }
-    if (!list.length) body.append(el('p', { class: 'muted', text: 'No new people.' }));
+    if (!list.length) body.append(el('p', { class: 'muted', text: 'No new students.' }));
+    await newStaff();
+  }
+  async function newStaff() {
+    const list = (await listExtraStaff()).sort((a, b) => a.name.localeCompare(b.name));
+    body.append(el('h2', { text: 'New staff' }), el('p', { class: 'muted small', text: 'Everyone sees these at once. Export confirms or hides them from the votes; Approve or Delete to decide now.' }));
+    for (const s of list) {
+      let armed = false;
+      const remove = button('Delete', async () => {
+        if (!armed) { armed = true; remove.textContent = 'Click again to delete'; return; }
+        try { await deleteExtraStaff(s.id); await render(); }
+        catch (e) { status.textContent = e.message; }
+      }, 'btn btn-quiet');
+      body.append(el('article', { class: 'admin-row' }, el('strong', { text: s.name }), el('span', { class: 'pill', text: s.status }),
+        s.status !== 'confirmed' && button('Approve', async () => {
+          try { await setExtraStaffStatus(s.id, 'confirmed'); await render(); status.textContent = 'Staff member approved.'; }
+          catch (e) { status.textContent = e.message; }
+        }), remove));
+    }
+    if (!list.length) body.append(el('p', { class: 'muted', text: 'No new staff.' }));
   }
   async function exportPanel() {
     const token = await getToken();
     const response = await fetch('/api/data/questions', { headers: { authorization: `Bearer ${token}` } });
     if (!response.ok) throw new Error('Could not load questions for export.');
     const questions = await response.json();
-    const [votes, list, overrides] = await Promise.all([listAllVotes(), listUsers(), listOverrides()]);
-    const result = tally(questions, votes, list);
-    Object.assign(result.settled, overrides);
-    const faces = {}, scenes = {};
-    for (const q of questions) {
-      const answer = result.settled[q.id];
-      if (!answer || answer === 'skip') continue;
-      if (q.type === 'scene') scenes[q.photo] = answer;
-      else for (const key of q.type === 'cluster' ? q.faces : [`${q.photo}:${q.i}`]) faces[key] = answer;
-    }
+    const [votes, list, overrides, staff] = await Promise.all([listAllVotes(), listUsers(), listOverrides(), listExtraStaff()]);
+    const { corrections, changes } = buildCorrections(questions, tally(questions, votes, list), overrides, staff);
     const link = el('a', { class: 'btn btn-primary', download: 'corrections.json', text: 'Download corrections.json' });
-    const corrections = { faces, scenes, skipped: [], history: [] };
     link.href = URL.createObjectURL(new Blob([JSON.stringify(corrections, null, 2)], { type: 'application/json' }));
     const send = button('Send to the pipeline', async () => {
       try {
         await api('corrections', { method: 'POST', body: JSON.stringify(corrections) });
+        await Promise.all(Object.entries(changes).map(([id, value]) => setExtraStaffStatus(id, value)));
         status.textContent = 'Sent. The next processing run applies it.';
       } catch (error) { status.textContent = error.message || 'Could not send corrections.'; }
     });

@@ -95,6 +95,28 @@ service cloud.firestore {
         && request.resource.data.ts == resource.data.ts;
       allow delete: if admin();
     }
+    // Staff added from Review: visible to everyone at once, then confirmed or hidden by an admin from the votes.
+    match /staff_extra/{sid} {
+      function shape() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['name', 'qid', 'addedBy', 'ts', 'status'])
+          && d.keys().hasAll(['name', 'qid', 'addedBy', 'ts', 'status'])
+          && sid.matches('^STAFF_N_[a-z0-9_]{1,40}$')
+          && d.name is string && d.name.size() >= 2 && d.name.size() <= 60
+          && d.qid is string && d.qid.matches('^(c[0-9]{1,6}|f[A-Za-z0-9:_.-]{1,40})$')
+          && d.status in ['live', 'confirmed', 'hidden']
+          && d.addedBy is string && d.ts is timestamp;
+      }
+      allow read: if admin() || (approved()
+        && (resource.data.status in ['live', 'confirmed'] || resource.data.addedBy == request.auth.uid));
+      allow create: if approved() && shape()
+        && request.resource.data.status == 'live'
+        && request.resource.data.addedBy == request.auth.uid
+        && request.resource.data.ts == request.time;
+      allow update: if admin() && shape()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if admin();
+    }
     match /meta/progress {
       allow read: if admin() || approved();
       allow write: if admin();
