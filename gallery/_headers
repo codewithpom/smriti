@@ -1,0 +1,4 @@
+# Photo names never change, so browsers keep them for a year. "private": no shared proxy may store them.
+# Portraits can be replaced under the same name, so the app loads them from /avatars/, which has no rule.
+/img/*
+  Cache-Control: private, max-age=31536000, immutable

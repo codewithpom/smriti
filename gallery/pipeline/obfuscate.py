@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import shutil
 import sys
@@ -38,6 +39,19 @@ def walk(obj, fn):
     if isinstance(obj, list):
         return [walk(v, fn) for v in obj]
     return fn(obj) if isinstance(obj, str) else obj
+
+
+def copy_portraits(people, img_dir, out_dir):
+    """Copy renamed portraits to out_dir, the URL the app loads them from.
+
+    img/ is cached by browsers for good (see _headers), but a portrait can be replaced under the
+    same name. js/util.js maps img/<hash> to avatars/<hash> for portraits.
+    """
+    for person in people:
+        match = re.fullmatch(r"img/([0-9a-f]{24}\.[a-z]+)", person.get("avatar") or "")
+        if match and (Path(img_dir) / match[1]).is_file():
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(img_dir) / match[1], Path(out_dir) / match[1])
 
 
 def build(src, out, key, require_files=True):
@@ -67,6 +81,9 @@ def build(src, out, key, require_files=True):
     for old, new in mapping.items():
         if (src / old).is_file():
             shutil.copyfile(src / old, out / new)
+    people = out / "data" / "people.json"
+    if people.is_file():
+        copy_portraits(json.loads(people.read_text(encoding="utf-8")), out / "img", out / "avatars")
     return len(mapping), len(missing)
 
 
