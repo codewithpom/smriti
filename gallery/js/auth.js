@@ -3,15 +3,14 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import {
   getAuth, onAuthStateChanged, signInWithPopup, signOut as fbSignOut, GoogleAuthProvider,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {
-  getFirestore, doc, getDoc, setDoc, serverTimestamp,
-} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
 import { API } from './config.js';
 
 const app = initializeApp(firebaseConfig); // other modules reach the same app via getApp()
 const auth = getAuth(app);
-const db = getFirestore(app);
+// Firestore is only needed for a first sign-in (creating users/{uid}); it loads on demand so it stays off the startup path.
+let fsLoad;
+const fs = () => (fsLoad ||= import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js').then((m) => ({ ...m, db: m.getFirestore(app) })));
 const STUDENT = /^rkmv(\d+)@gmail\.com$/;
 
 export function onUser(cb) {
@@ -42,6 +41,7 @@ export async function currentProfile() {
   const u = auth.currentUser;
   const m = u && u.emailVerified && STUDENT.exec((u.email || '').toLowerCase());
   if (!m) return null;
+  const { db, doc, getDoc, setDoc, serverTimestamp } = await fs();
   const ref = doc(db, 'users', u.uid);
   const snap = await getDoc(ref);
   if (snap.exists()) return { uid: u.uid, ...snap.data() };
@@ -58,15 +58,21 @@ export async function currentProfile() {
   return { uid: u.uid, ...profile };
 }
 
-// Asks the Function (GET /api/me) whether the signed-in user is an admin. Any failure means not admin.
-export async function isAdmin() {
+// Asks the Function (GET /api/me) for {admin, status, exists, regno}: the server has already verified the token and read
+// users/{uid} over REST, so this one call can settle access. null on any failure.
+export async function fetchMe() {
   const token = await getToken();
-  if (!token) return false;
+  if (!token) return null;
   try {
     const r = await fetch(`${API}/me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) }); // a cold or hung Function must not hold the sign-in screen
     const j = await r.json().catch(() => ({}));
-    return r.ok && j.ok === true && j.admin === true;
+    return r.ok && j.ok === true ? j : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+// Whether the signed-in user is an admin. Any failure means not admin.
+export async function isAdmin() {
+  return (await fetchMe())?.admin === true;
 }
