@@ -1,14 +1,13 @@
 // Vote writes and reads. A student reads meta/progress once, and their own votes only when the local cache is empty.
 import { getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {
-  getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, query, where, serverTimestamp,
-} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import './auth.js'; // makes sure the Firebase app is initialised before getApp()
 import { ls } from './util.js';
 
 const me = () => getAuth(getApp()).currentUser;
-const db = () => getFirestore(getApp());
+// Firestore is loaded on first use, so it never delays the sign-in check.
+let fsLoad;
+const fs = () => (fsLoad ||= import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js').then((m) => ({ ...m, db: m.getFirestore(getApp()) })));
 const voteId = (qid, uid) => `${qid}__${uid}`;
 const cacheKey = (uid) => `rkmv.votes.${uid}`;
 // Local cache of this user's answers {qid: answer}. null means "not loaded yet", so a partial cache is never trusted.
@@ -24,7 +23,8 @@ export async function loadMyVotes() {
   if (!u) return {};
   const hit = cached(u.uid);
   if (hit) return hit;
-  const snap = await getDocs(query(collection(db(), 'votes'), where('uid', '==', u.uid)));
+  const { db, getDocs, query, collection, where } = await fs();
+  const snap = await getDocs(query(collection(db, 'votes'), where('uid', '==', u.uid)));
   const map = {};
   snap.forEach((d) => { map[d.data().qid] = d.data().answer; });
   saveCache(u.uid, map);
@@ -33,7 +33,8 @@ export async function loadMyVotes() {
 
 // The single meta/progress doc ({settled, disputed, updatedAt}). A missing doc means nothing is settled yet.
 export async function loadProgress() {
-  const snap = await getDoc(doc(db(), 'meta', 'progress'));
+  const { db, getDoc, doc } = await fs();
+  const snap = await getDoc(doc(db, 'meta', 'progress'));
   return snap.exists() ? snap.data() : { settled: {}, disputed: [] };
 }
 
@@ -43,7 +44,8 @@ export async function submitVote(q, answer) {
   if (!u || typeof answer !== 'string' || !answer || answer.length > 64) return { ok: false };
   const regno = (u.email.match(/^rkmv(\d+)@/) || [])[1];
   try {
-    await setDoc(doc(db(), 'votes', voteId(q.id, u.uid)), {
+    const { db, setDoc, doc, serverTimestamp } = await fs();
+    await setDoc(doc(db, 'votes', voteId(q.id, u.uid)), {
       qid: q.id, qtype: q.type, uid: u.uid, regno, answer, ts: serverTimestamp(),
     });
     const map = cached(u.uid);
@@ -59,7 +61,8 @@ export async function deleteVote(qid) {
   const u = me();
   if (!u) return { ok: false };
   try {
-    await deleteDoc(doc(db(), 'votes', voteId(qid, u.uid)));
+    const { db, deleteDoc, doc } = await fs();
+    await deleteDoc(doc(db, 'votes', voteId(qid, u.uid)));
     const map = cached(u.uid);
     if (map) { delete map[qid]; saveCache(u.uid, map); }
     return { ok: true };

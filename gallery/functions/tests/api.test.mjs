@@ -121,7 +121,7 @@ test('review decisions write a marker and preserve the raw pending upload', asyn
 
 test('me reports profile and admin status; malformed or absent tokens fail closed', async () => {
   const me = await getMe({ request: request('/api/me'), env: ENV });
-  assert.deepEqual(await me.json(), { ok: true, email: 'rkmv1234@gmail.com', regno: '1234', status: 'approved', admin: false });
+  assert.deepEqual(await me.json(), { ok: true, email: 'rkmv1234@gmail.com', regno: '1234', exists: true, status: 'approved', admin: false });
   const admin = await getMe({ request: request('/api/me', { as: 'admin' }), env: ENV });
   assert.equal((await admin.json()).admin, true);
   const denied = await getMe({ request: new Request('https://gallery.test/api/me'), env: ENV });
@@ -284,4 +284,28 @@ test('upload stops at 50 pending files per student', async () => {
   form.set('file', new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 1])]), 'a.jpg');
   const response = await postUpload({ request: request('/api/upload', { method: 'POST', body: form }), env: { ...ENV, PHOTOS: bucket } });
   assert.equal(response.status, 429);
+});
+
+test('me reports exists:false for an account with no profile document yet', async () => {
+  statusByUid.delete('student-1');
+  const me = await getMe({ request: request('/api/me'), env: ENV });
+  assert.deepEqual(await me.json(), { ok: true, email: 'rkmv1234@gmail.com', regno: '1234', exists: false, status: 'pending', admin: false });
+});
+
+test('approved profiles are cached briefly; other statuses and misses are always re-read', async () => {
+  let reads = 0;
+  const counting = (url, init) => { if (url.startsWith('https://firestore.googleapis.com/')) reads++; return responseFor(url, init); };
+  globalThis.fetch = counting;
+  try {
+    await getMe({ request: request('/api/me'), env: ENV });
+    await getMe({ request: request('/api/me'), env: ENV });
+    await getData({ request: request('/api/data/photos'), env: { ...ENV, PHOTOS: r2() }, params: { name: 'photos' } });
+    assert.equal(reads, 1, 'one Firestore read serves /api/me and /api/data within the TTL');
+    reads = 0;
+    await getMe({ request: request('/api/me', { as: 'pending', jwt: token({ uid: 'pending' }) }), env: ENV });
+    await getMe({ request: request('/api/me', { as: 'pending', jwt: token({ uid: 'pending' }) }), env: ENV });
+    assert.equal(reads, 2, 'pending is never cached, so an approval shows immediately');
+  } finally {
+    globalThis.fetch = responseFor;
+  }
 });
