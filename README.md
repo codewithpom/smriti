@@ -197,6 +197,7 @@ Photos of minors and face data are the sensitive part, so the rules are strict a
 **Known limits, stated plainly:**
 
 - Photos are static assets protected by unguessable filenames (capability links), not by a login check, because the free Workers tier allows only 100k requests a day. Anyone who obtains one photo's link can open that photo. Ideas for better: see the open issues.
+- Browsers cache photos (`/img/*`) for a year, set in `gallery/_headers`. A photo removed later stays in the cache of anyone who already viewed it. If you re-encode existing photos (`assets.py --force`), give them new names too. Portraits load from `/avatars/*` and are rechecked each time.
 - Firestore rules cannot rate-limit. Abuse is bounded by the quotas above and visible in the admin Stats tab.
 - The vote update throttle does not stop a delete-then-create loop, because rules have no per-user counter.
 - Vote question ids are only format-checked, not checked against the question list, so junk ids cost writes. The tally ignores them.

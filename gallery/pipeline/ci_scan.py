@@ -322,14 +322,17 @@ def publish(remote, dest):
     dest = Path(dest)
     public = dest / "public"
     public.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(GALLERY / "index.html", public / "index.html")
+    for name in ("index.html", "404.html", "_headers"):
+        shutil.copy2(GALLERY / name, public / name)
     for folder in ("css", "js"):
         shutil.copytree(GALLERY / folder, public / folder, dirs_exist_ok=True)
     shutil.copytree(GALLERY / "functions", dest / "functions", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("tests", "*.md"))
     (dest / "wrangler.toml").write_text(pages_config(os.environ), encoding="utf-8")
     cache = Path(os.environ.get("SMRITI_IMG_CACHE", Path.home() / ".cache" / "smriti-img"))
-    return _copy_missing_images(remote, cache, public / "img")
+    count = _copy_missing_images(remote, cache, public / "img")
+    obfuscate.copy_portraits(remote.get_json("data/people.json", []), public / "img", public / "avatars")
+    return count
 
 
 def scan(args, remote=None):

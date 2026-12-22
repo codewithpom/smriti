@@ -227,6 +227,8 @@ class ScanTest(unittest.TestCase):
         for name in ("css", "js", "functions/api", "functions/tests"):
             (self.gallery / name).mkdir(parents=True, exist_ok=True)
         (self.gallery / "index.html").write_text("<!doctype html>")
+        (self.gallery / "404.html").write_text("")
+        (self.gallery / "_headers").write_text("")
         (self.gallery / "functions" / "api" / "x.js").write_text("export {}")
         (self.gallery / "functions" / "tests" / "x.test.mjs").write_text("")
         self.local.put("img/abc.webp", b"img")
@@ -282,6 +284,24 @@ class ScanTest(unittest.TestCase):
              patch.object(ci_scan, "publish") as publish:
             self.assertEqual(ci_scan.main(["--publish-dir", str(self.root / "site")]), 0)
         publish.assert_called_once_with(self.local, str(self.root / "site"))
+
+    def test_publish_adds_cache_rules_and_portrait_copies(self):
+        portrait, photo = "a" * 24 + ".webp", "b" * 24 + ".webp"
+        self.local.put("img/" + portrait, b"portrait")
+        self.local.put("img/" + photo, b"photo")
+        self.local.put_json("data/people.json", [{"id": "S1", "avatar": "img/" + portrait},
+                                                 {"id": "S2", "avatar": None}])
+        site = self.root / "site"
+        env = {"PAGES_PROJECT": "gallery", "FIREBASE_PROJECT_ID": "gallery-1", "GITHUB_REPOSITORY": "a/b",
+               "PHOTOS_BACKEND": "kv", "CF_KV_NAMESPACE_ID": "abc",
+               "SMRITI_IMG_CACHE": str(self.root / "cache")}
+        with patch.dict(os.environ, env), patch.object(ci_scan, "GALLERY", Path(ci_scan.__file__).parents[1]):
+            ci_scan.publish(self.local, site)
+        public = site / "public"
+        self.assertIn("immutable", (public / "_headers").read_text())
+        self.assertTrue((public / "404.html").is_file())
+        self.assertEqual([p.name for p in (public / "avatars").iterdir()], [portrait])
+        self.assertEqual((public / "avatars" / portrait).read_bytes(), b"portrait")
 
     def test_packed_recovery_images_and_portraits(self):
         baseline = self.root / "baseline"

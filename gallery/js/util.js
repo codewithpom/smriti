@@ -24,6 +24,8 @@ export function el(tag, attrs, ...kids) {
 }
 
 export const imgUrl = (p) => IMAGE_BASE + p;
+// Portraits can be replaced under the same name, so they load from avatars/, outside the year-long img/ cache.
+export const avatarUrl = (p) => imgUrl(p.replace(/^img\/(?=[0-9a-f]{24}\.)/, 'avatars/'));
 export const cssUrl = (p) => `url("${imgUrl(p).replace(/["\\\n\r]/g, encodeURIComponent)}")`;
 export const label = (s) => {
   s = String(s ?? '').replace(/-/g, ' ');
@@ -75,7 +77,7 @@ export function avatar(person, cls = '') {
   const initials = (person.name || '').trim().split(/\s+/).slice(0, 2).map((s) => s[0]).join('').toUpperCase() || '?';
   const fallback = () => el('span', { class: 'avatar ' + cls, 'aria-hidden': 'true', style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--raised)', color: 'var(--muted)', borderRadius: '50%' } }, initials);
   if (!person.avatar) return fallback();
-  const image = el('img', { class: 'avatar ' + cls, src: imgUrl(person.avatar), alt: '', loading: 'lazy', decoding: 'async' });
+  const image = el('img', { class: 'avatar ' + cls, src: avatarUrl(person.avatar), alt: '', loading: 'lazy', decoding: 'async' });
   image.addEventListener('error', () => image.replaceWith(fallback()), { once: true });
   return image;
 }
