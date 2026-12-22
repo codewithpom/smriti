@@ -21,6 +21,7 @@ import catalog as catalog_mod
 import dedupe
 import faces
 import obfuscate
+import people_store
 from remote import STATE_ALLOWLIST, QuotaDeferred, migrate, open_remote, supports_originals, usage
 
 PIPE = Path(__file__).resolve().parent
@@ -107,11 +108,30 @@ def _raw_original_type(data):
     return "bin", "application/octet-stream"
 
 
+def _add_new_staff(incoming):
+    """Create staff added from Review before their answers are applied: build.py needs every named person in people_meta."""
+    renamed = {}
+    for person in incoming.pop("staff", []):
+        try:
+            renamed[person["id"]] = people_store.add_staff(DATA, person["name"])["id"]
+        except ValueError:
+            continue
+    known = people_store.load(DATA / "people_meta.json", {})
+    faces_in = incoming.get("faces", {})
+    for key, pid in list(faces_in.items()):
+        pid = renamed.get(pid, pid)
+        if pid.startswith("STAFF_N_") and pid not in known:
+            del faces_in[key]
+        else:
+            faces_in[key] = pid
+
+
 def _merge_corrections(remote):
     payload = remote.get("review/corrections.json")
     if payload is None:
         return False
     incoming = json.loads(payload.decode("utf-8"))
+    _add_new_staff(incoming)
     path = DATA / "corrections.json"
     current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for field, value in incoming.items():

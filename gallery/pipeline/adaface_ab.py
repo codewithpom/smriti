@@ -90,7 +90,7 @@ def compute(data):
     raw = json.loads((data / "faces_raw.json").read_text(encoding="utf-8"))
     corr = json.loads((data / "corrections.json").read_text(encoding="utf-8"))
     cat = {p["id"]: p["file"] for p in json.loads((data / "catalog.json").read_text(encoding="utf-8"))}
-    truth = {k: v for k, v in corr.get("faces", {}).items() if v != "none"}
+    truth = {k: v for k, v in corr.get("faces", {}).items() if v not in ("none", "unknown_maharaj", "unknown_staff")}
     by_photo = {r["photo"]: r["faces"] for r in raw}
     keys, tins, tada, px = [], [], [], []
     done = {}

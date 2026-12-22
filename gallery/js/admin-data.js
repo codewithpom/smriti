@@ -95,6 +95,19 @@ export async function listExtraPeople() {
   return snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
 }
 
+export async function listExtraStaff() {
+  const snapshot = await getDocs(collection(db, 'staff_extra'));
+  return snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
+}
+
+export function setExtraStaffStatus(id, status) {
+  return setDoc(doc(db, 'staff_extra', id), { status }, { merge: true });
+}
+
+export function deleteExtraStaff(id) {
+  return deleteDoc(doc(db, 'staff_extra', id));
+}
+
 export function approveExtraPerson(pid) {
   return setDoc(doc(db, 'people_extra', pid), { status: 'approved' }, { merge: true });
 }

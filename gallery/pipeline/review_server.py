@@ -53,7 +53,7 @@ def answer(body):
         keys = q["faces"] if q["type"] == "cluster" else [f"{q['photo']}:{q['i']}"]
         if p == "skip":
             corr["skipped"].append(q["id"])
-        elif p == "none" or p in meta:
+        elif p in ("none", "unknown_maharaj", "unknown_staff") or p in meta:
             for k in keys:
                 corr["faces"][k] = p
             entry["keys"] = keys
@@ -100,13 +100,23 @@ def addperson(body):
         return 400, {"ok": False, "error": str(error)}
 
 
+def addstaff(body):
+    try:
+        if not isinstance(body, dict):
+            raise ValueError("body must be an object")
+        person = people_store.add_staff(DATA, body.get("name"))
+        return 200, {"ok": True, "person": {**person, "photos": 0, "avatar": None}}
+    except ValueError as error:
+        return 400, {"ok": False, "error": str(error)}
+
+
 class H(SimpleHTTPRequestHandler):
     def do_POST(self):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
             with lock:
-                code, out = {"/api/addperson": lambda: addperson(body), "/api/answer": lambda: answer(body), "/api/undo": undo, "/api/rebuild": rebuild}.get(
+                code, out = {"/api/addperson": lambda: addperson(body), "/api/addstaff": lambda: addstaff(body), "/api/answer": lambda: answer(body), "/api/undo": undo, "/api/rebuild": rebuild}.get(
                     self.path, lambda: (404, {"ok": False}))()
         except Exception as e:  # report, never crash the server
             code, out = 500, {"ok": False, "error": str(e)}

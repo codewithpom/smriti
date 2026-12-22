@@ -197,6 +197,10 @@ describe('auto-ingest endpoints', () => {
     assert.deepEqual(stored, { faces: { 'p00000001:0': 'S1' }, scenes: {}, skipped: [], history: [] });
     assert.equal(github.calls.filter((call) => call.url.endsWith('/actions/workflows/scan.yml/dispatches')).length, 1);
     assert.equal((await sendCorrections({ request: call('/api/admin/corrections', { as: 'admin', method: 'POST', body: { faces: { a: 1 }, scenes: {} } }), env })).status, 400);
+    const staff = [{ id: 'STAFF_N_test_new', name: 'Test New' }];
+    assert.equal((await sendCorrections({ request: call('/api/admin/corrections', { as: 'admin', method: 'POST', body: { faces: {}, scenes: {}, staff } }), env })).status, 200);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(objects.get('review/corrections.json'))).staff, staff);
+    assert.equal((await sendCorrections({ request: call('/api/admin/corrections', { as: 'admin', method: 'POST', body: { faces: {}, scenes: {}, staff: [{ id: 'S1', name: 'x' }] } }), env })).status, 400);
     assert.equal((await sendCorrections({ request: call('/api/admin/corrections', { method: 'POST', body: { faces: {}, scenes: {} } }), env })).status, 403);
   });
 });

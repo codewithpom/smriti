@@ -13,7 +13,7 @@ Plan: kept outside the repo. Static site in `gallery/` (vanilla ES modules, no b
   - cluster: `id="c<cid>"`, `faces:[ "<photo>:<i>", ... ]`, `cands:[pid,...]`, `sample`
   - face: `id="f<photo>:<i>"`, `photo`, `i`, `bbox`, `cands`
   - scene: `id="s<photo>"`, `photo`, `reason`, `options`, `all` (17 scene ids)
-- Answer value: face/cluster -> `pid` | `"none"` | `"skip"`; scene -> scene id | `"skip"`.
+- Answer value: face/cluster -> `pid` | `"unknown_maharaj"` | `"unknown_staff"` | `"none"` | `"skip"`; scene -> scene id | `"skip"`.
 - `pipeline/review_server.py` `answer()` writes `data/corrections.json`: `{faces:{"<photo>:<i>":pid|"none"}, scenes:{photo:scene}, skipped:[qid], history:[...]}`; cluster answer applies to every key in `q.faces`. `build.py` and `faces.py match` read it. The export must write the same shape.
 - `js/util.js` `postJSON(path, body)` posts to `API="/api"`; `review.js` calls `/answer`, `/undo`, `/rebuild`.
 - People ids: students look like `S<regno>` (e.g. `S1001`); staff like `STAFF_074`. Assumption: regno = digits after `S`. The roster script must verify against `people.json` and report mismatches instead of guessing.
@@ -21,7 +21,8 @@ Plan: kept outside the repo. Static site in `gallery/` (vanilla ES modules, no b
 ## People added before names are known
 - People may carry `batch` (for example `MB27` or `MB28`); empty names display as `Reg <reg_no>`. Batch segments fall back to Students/Staff in the demo.
 - Review can add a student by registration number and batch, then use that pid through the usual answer path. Names are optional; supply names later via CSV in the pipeline. Admin's New people tab edits names and downloads `extra_people.json` (`[{reg_no,name,batch}]`) for `pipeline/import_extra_people.py`.
-- Local review only: `POST API + '/api/addperson'`, JSON `{reg_no,name?,batch?}`. Success `{ok:true,person:{id,name,batch,kind:"student",reg_no,photos:0,avatar:null}}`; HTTP 400 `{ok:false,error}` on failure. Crowd review writes `people_extra` instead; demo hides this control.
+- Local review only: `POST API + '/addstaff'`, JSON `{name}`, same response shape with `kind:"staff"`.
+- Local review only: `POST API + '/addperson'`, JSON `{reg_no,name?,batch?}`. Success `{ok:true,person:{id,name,batch,kind:"student",reg_no,photos:0,avatar:null}}`; HTTP 400 `{ok:false,error}` on failure. Crowd review writes `people_extra` instead; demo hides this control.
 
 ## Firebase (Spark plan: Auth + Firestore only; NO Storage, NO Functions)
 Config: `js/firebase-config.js` exports `firebaseConfig` with placeholder values (`YOUR_API_KEY` etc.) and `ADMIN_EMAILS` is NOT in the browser; admins are defined in `firestore.rules` and Function env var `ADMIN_EMAILS`.
@@ -37,6 +38,8 @@ Valid student: token `email` matches `rkmv<digits>@gmail.com`, `email_verified =
 - `meta/config`: `{approval: 'auto'|'admin'}`. Admin-writable (toggle in Admin > Users). `auto` is the default and what a missing doc means: a roster student is approved on first sign-in. `admin`: new users start `pending` until an admin approves them.
 - `meta/progress`: `{settled:{qid:true}, disputed:[qid], updatedAt}`. Read: approved users or admin. Write: admin only. Single doc on purpose (read budget).
 - `people_extra/{pid}`: `{reg_no, name, batch, addedBy, ts, status}`. `pid = "S" + reg_no` (4-6 digits); name may be empty, at most 60 characters; batch matches `MB` + two digits. Create: approved writer's uid in `addedBy`, `status == 'pending'`, server timestamp, only these six fields, and `reg_no` must exist in `roster` (caps the collection at roster size). Read: the creator and admins for `pending` docs; approved users for `approved` docs (clients query `where status == 'approved'` plus `where addedBy == own uid`, since rules are not filters). Update: admin only (an admin approves by setting `status` to `approved`); updates preserve identity, writer, timestamp and shape. Delete: admin only. Legacy docs with no `status` stay hidden from students until an admin approves them. Loaded once per signed-in session, merged behind static people.
+- `staff_extra/{id}`: `{name, qid, addedBy, ts, status}`. `id = "STAFF_N_" + slug` as in `people_store.add_staff`; name 2-60 characters; `qid` is the face or cluster question it was added from. Create: approved writer, `status == 'live'`, server timestamp. Read: approved users for `live` and `confirmed`, plus the creator and admins. Update: admin only, `status` only (`live` | `confirmed` | `hidden`). Delete: admin only. Visible to everyone at once and listed first on its `qid`; the admin export confirms or hides it from the votes and sends `staff: [{id,name}]` with the corrections, which the scan creates before applying answers.
+- `unknown_maharaj` / `unknown_staff` answers become a face `status` with `person: null`. They are never reference embeddings; the People page lists their photos.
 - Everything else denied.
 - Admin = email in a list inside `firestore.rules` (currently `codewithpom@gmail.com`; add more maintainers there and in the `ADMIN_EMAILS` Pages secret).
 

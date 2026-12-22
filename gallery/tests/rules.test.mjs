@@ -241,6 +241,45 @@ test('admin approves a pending person and a legacy doc without status; students 
   await assertSucceeds(updateDoc(doc(admin(), 'people_extra/S0002'), { status: 'approved' }));
 });
 
+const extraStaff = () => ({ name: 'Test Staff', qid: 'c12', addedBy: 'approved', ts: serverTimestamp(), status: 'live' });
+
+test('new staff: an approved student adds one and every approved student sees it at once', async () => {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'users/other'), { status: 'approved' }));
+  await assertSucceeds(setDoc(doc(student(), 'staff_extra/STAFF_N_test_staff'), extraStaff()));
+  const other = auth('other', 'rkmv1234@gmail.com');
+  await assertSucceeds(getDoc(doc(other, 'staff_extra/STAFF_N_test_staff')));
+  await assertSucceeds(getDocs(query(collection(other, 'staff_extra'), where('status', 'in', ['live', 'confirmed']))));
+  await assertFails(getDocs(collection(other, 'staff_extra')));
+  await assertFails(getDoc(doc(auth('pending', 'rkmv1234@gmail.com'), 'staff_extra/STAFF_N_test_staff')));
+  await assertFails(setDoc(doc(auth('pending', 'rkmv1234@gmail.com'), 'staff_extra/STAFF_N_x'), { ...extraStaff(), addedBy: 'pending' }));
+});
+
+for (const [label, id, patch] of [
+  ['wrong id', 'S0001', {}],
+  ['extra key', 'STAFF_N_a', { extra: true }],
+  ['short name', 'STAFF_N_a', { name: 'x' }],
+  ['long name', 'STAFF_N_a', { name: 'x'.repeat(61) }],
+  ['bad question', 'STAFF_N_a', { qid: 'zzz' }],
+  ['other writer', 'STAFF_N_a', { addedBy: 'someone-else' }],
+  ['fake timestamp', 'STAFF_N_a', { ts: new Date(0) }],
+  ['confirmed status', 'STAFF_N_a', { status: 'confirmed' }],
+]) test(`new staff reject ${label}`, async () => {
+  await assertFails(setDoc(doc(student(), 'staff_extra/' + id), { ...extraStaff(), ...patch }));
+});
+
+test('new staff: only an admin changes status or deletes, and a hidden name stays hidden from others', async () => {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'users/other'), { status: 'approved' }));
+  await assertSucceeds(setDoc(doc(student(), 'staff_extra/STAFF_N_a'), extraStaff()));
+  const mine = doc(student(), 'staff_extra/STAFF_N_a'), theirs = doc(admin(), 'staff_extra/STAFF_N_a');
+  await assertFails(updateDoc(mine, { status: 'confirmed' }));
+  await assertFails(deleteDoc(mine));
+  await assertFails(updateDoc(theirs, { name: 'Someone Else' }));
+  await assertSucceeds(updateDoc(theirs, { status: 'hidden' }));
+  await assertFails(getDoc(doc(auth('other', 'rkmv1234@gmail.com'), 'staff_extra/STAFF_N_a')));
+  await assertFails(setDoc(mine, extraStaff())); // re-adding cannot bring it back
+  await assertSucceeds(deleteDoc(theirs));
+});
+
 test('browser clients cannot read or write private storage objects', async () => {
   const storage = env.unauthenticatedContext().storage(`gs://${projectId}`);
   await assertFails(getBytes(ref(storage, 'pending/unauthenticated/photo.jpg')));

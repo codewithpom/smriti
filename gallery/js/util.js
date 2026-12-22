@@ -62,6 +62,13 @@ export async function postJSON(path, body) {
 }
 export const SAVE_FAIL = 'Answers can only be saved when run with the review server.';
 
+// Faces nobody can name. Not people: the pipeline never learns from them.
+export const UNKNOWN = [['unknown_maharaj', 'Unknown Maharaj / Sannyasi'], ['unknown_staff', 'Unknown staff']];
+
+// Same rules as staff_key and add_staff in pipeline/people_store.py.
+export const staffKey = (name) => String(name).toLowerCase().replace(/\([^)]*\)/g, '').replace(/\bshri\b/g, 'sri').replace(/[^\p{L}]/gu, '');
+export const staffSlug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 26);
+
 const NS = 'http://www.w3.org/2000/svg';
 export const ICON = { left: 'M10 3 5 8l5 5', right: 'M6 3l5 5-5 5', close: 'M3.5 3.5l9 9M12.5 3.5l-9 9' };
 export function icon(d) {
