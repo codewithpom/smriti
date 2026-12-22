@@ -6,8 +6,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import numpy as np
 
 import apply_cluster_names
+import ci_scan
 import faces
 import name_sheet
 import people_store
@@ -76,6 +80,45 @@ class ApplyStaff(unittest.TestCase):
         out, meta, corr = self.run_apply({"1": "STAFF_N_noname_1a"}, {})
         self.assertIn("unknown 1", out)
         self.assertFalse([k for k in meta if k.startswith("STAFF_N_")])
+
+
+class MergeFromReview(unittest.TestCase):
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp())
+        write(self.data / "people_meta.json", {"STAFF_001": {"id": "STAFF_001", "kind": "staff", "name": "Sri Test Teacher", "role": "Maths"}})
+        old = ci_scan.DATA
+        self.addCleanup(setattr, ci_scan, "DATA", old)
+        ci_scan.DATA = self.data
+
+    def test_creates_remaps_and_drops_unknown_ids(self):
+        incoming = {"faces": {"a:0": "STAFF_N_test_new", "b:0": "STAFF_N_teacher", "c:0": "STAFF_N_deleted", "d:0": "unknown_staff"},
+                    "scenes": {}, "staff": [{"id": "STAFF_N_test_new", "name": "Test New"}, {"id": "STAFF_N_teacher", "name": "Shri Test Teacher"}]}
+        remote = mock.Mock()
+        remote.get.return_value = json.dumps(incoming).encode()
+        self.assertTrue(ci_scan._merge_corrections(remote))
+        saved = json.loads((self.data / "corrections.json").read_text())
+        self.assertEqual(saved["faces"], {"a:0": "STAFF_N_test_new", "b:0": "STAFF_001", "d:0": "unknown_staff"})
+        self.assertNotIn("staff", saved)
+        self.assertIn("STAFF_N_test_new", json.loads((self.data / "people_meta.json").read_text()))
+
+
+class UnknownAnswers(unittest.TestCase):
+    def test_unknown_is_a_status_and_never_a_reference(self):
+        data = Path(tempfile.mkdtemp())
+        vector = [1.0, 0.0]
+        rows = [{"photo": p, "faces": [{"e": i, "bbox": [0, 0, .1, .1], "px": 200, "det": .99, "q": 1.0}]} for i, p in enumerate("abc")]
+        write(data / "faces_raw.json", rows)
+        np.save(data / "face_emb.npy", np.array([vector] * 3, dtype=np.float32))
+        np.save(data / "ref_emb.npy", np.array([[0.0, 1.0]], dtype=np.float32))
+        write(data / "ref_ids.json", ["STAFF_001"])
+        write(data / "corrections.json", {"faces": {"a:0": "unknown_staff", "b:0": "unknown_maharaj"}})
+        self.addCleanup(setattr, faces, "DATA", faces.DATA)
+        faces.DATA = data
+        with contextlib.redirect_stdout(io.StringIO()):
+            faces.match()
+        out = json.loads((data / "faces.json").read_text())
+        self.assertEqual([(out[p][0]["status"], out[p][0]["person"]) for p in "abc"],
+                         [("unknown_staff", None), ("unknown_maharaj", None), ("unknown", None)])
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

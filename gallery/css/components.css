@@ -181,6 +181,12 @@ a.face:hover, a.face:focus-visible { background: var(--accent-soft); opacity: 0.
 .cand .hint { margin-left: auto; }
 .scene-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .picker { display: grid; gap: 6px; max-width: 360px; }
+.picker .disclosure { margin-top: 8px; }
+.picker form { display: grid; gap: 12px; padding-top: 8px; }
+.picker fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.picker label { display: grid; gap: 4px; }
+.picker .input { width: 100%; }
+.picker .seg { justify-self: start; }
 .pick-list li { border-top: 1px solid var(--rule); }
 .pick-list .row-btn small { margin-left: auto; }
 

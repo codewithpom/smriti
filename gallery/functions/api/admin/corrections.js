@@ -7,6 +7,9 @@ import { requestScan } from '../../_shared/github.js';
 const MAX_BYTES = 2 * 1024 * 1024;
 const isMap = (v) => v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
 
+const isStaff = (v) => Array.isArray(v) && v.every((s) => typeof s?.id === 'string' && /^STAFF_N_[a-z0-9_]{1,40}$/.test(s.id)
+  && typeof s.name === 'string' && s.name.length >= 2 && s.name.length <= 60);
+
 export async function onRequestPost({ request, env }) {
   const auth = await requireAdmin(request, env);
   if (auth.response) return auth.response;
@@ -15,9 +18,11 @@ export async function onRequestPost({ request, env }) {
   let body;
   try { body = JSON.parse(text); } catch { return errorResponse(400, 'invalid_json'); }
   const valid = isMap(body?.faces) && isMap(body?.scenes)
+    && (body.staff === undefined || isStaff(body.staff))
     && (body.skipped === undefined || Array.isArray(body.skipped)) && (body.history === undefined || Array.isArray(body.history));
   if (!valid) return errorResponse(400, 'invalid_request');
-  await putJson(storage(env), 'review/corrections.json', { faces: body.faces, scenes: body.scenes, skipped: body.skipped ?? [], history: body.history ?? [] });
+  const staff = (body.staff ?? []).map(({ id, name }) => ({ id, name }));
+  await putJson(storage(env), 'review/corrections.json', { faces: body.faces, scenes: body.scenes, skipped: body.skipped ?? [], history: body.history ?? [], ...(staff.length && { staff }) });
   await requestScan(env);
   return jsonResponse({ ok: true });
 }

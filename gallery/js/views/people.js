@@ -1,4 +1,5 @@
-import { el, plural, avatar } from '../util.js';
+import { el, plural, avatar, UNKNOWN } from '../util.js';
+import { renderGrid } from '../grid.js';
 
 export function personRow(p) {
   const meta = p.section || p.role || '';
@@ -61,10 +62,23 @@ export function mount(root, ctx) {
       el('ul', { class: 'plain rows' }, no.map(personRow)));
   }
 
+  const grids = [];
+  const unknown = UNKNOWN.map(([status, title]) => {
+    const photos = store.photos.filter((p) => p.faces.some((f) => f.status === status));
+    if (!photos.length) return null;
+    const host = el('div');
+    // The photo viewer steps through this section's photos.
+    host.addEventListener('click', () => ctx.setList(photos), true);
+    grids.push(renderGrid(host, photos));
+    return el('section', { 'aria-label': title },
+      el('h2', { class: 'section-title' }, title, el('span', { class: 'muted', text: ` (${plural(photos.length, 'photo')})` })), host);
+  }).filter(Boolean);
+
   root.append(
     el('div', { class: 'page-head' }, el('div', {}, el('h1', { text: 'People' }), el('p', { text: 'Everyone in the archive, with the number of photos they appear in.' }))),
     el('div', { class: 'people-tools' }, el('div', { class: 'seg', role: 'group', 'aria-label': 'Group' }, segBtns), search),
-    found, msg, none);
+    found, msg, none, ...unknown);
   render();
-  return { title: 'People' };
+  for (const grid of grids) grid.relayout();
+  return { title: 'People', unmount: () => grids.forEach((grid) => grid.destroy()) };
 }

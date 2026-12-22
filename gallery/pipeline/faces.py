@@ -49,6 +49,9 @@ def atomic_write(path, text):
     os.replace(tmp, path)
 
 
+UNKNOWN = ("unknown_maharaj", "unknown_staff")   # answers for faces nobody can name: a status, never a person
+
+
 def staff_aliases(people_raw):
     """Map duplicate staff ids to the role-bearing, then lowest-id entry."""
     groups = {}
@@ -368,7 +371,7 @@ def prototype_bank(raw, emb, ref_emb, ref_ids, face_fix):
             if face.get("embedding_missing"):
                 continue   # preserve historical labels without treating missing biometrics as references
             pid = face_fix.get(f"{row['photo']}:{i}")
-            if pid and pid != "none":
+            if pid and pid != "none" and pid not in UNKNOWN:
                 vector, q = emb[face["e"]], face_q(face)
                 bank_e.append(vector); bank_p.append(pid)
                 if q >= Q_CORE:
@@ -468,6 +471,8 @@ def match():
             r["cands"] = [[p, round(s, 3)] for p, s in ranked[:3]]
             if fixed == "none":
                 r["status"] = "rejected"
+            elif fixed in UNKNOWN:
+                r["status"] = fixed
             elif fixed:
                 r.update(person=fixed, status="confirmed", score=1.0)
             else:
@@ -504,7 +509,7 @@ def match():
                 r["cluster"] = int(mapping[lab][2:])   # stable across runs ("U_3" -> 3); stays an int so question ids and vote rules (c<digits>) keep working
         auto_people.save(DATA / "auto_people.json", registry)
     atomic_write(DATA / "faces.json", json.dumps(out))
-    stats = {s: sum(1 for rs in out.values() for r in rs if r["status"] == s) for s in ("confirmed", "high", "candidate", "unknown", "tiny", "rejected")}
+    stats = {s: sum(1 for rs in out.values() for r in rs if r["status"] == s) for s in ("confirmed", "high", "candidate", "unknown", "tiny", "rejected", *UNKNOWN)}
     print("faces:", sum(stats.values()), stats, "clusters:", len({r["cluster"] for rs in out.values() for r in rs if r["cluster"]}))
 
 

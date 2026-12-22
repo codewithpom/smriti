@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from faces import DATA, MIN_FACE_PX, T_HIGH, T_MARGIN, decide, rank_persons
+from faces import DATA, MIN_FACE_PX, T_HIGH, T_MARGIN, UNKNOWN, decide, rank_persons
 
 
 def cluster_scores(pred, truth):
@@ -42,7 +42,7 @@ def print_cluster_table(raw, emb, corrections, aliases=None):
     truth = corrections.get("faces", {})
     confirmed = [(row["photo"], f, aliases.get(pid, pid)) for row in raw
                  for i, f in enumerate(row["faces"])
-                 if (pid := truth.get(f"{row['photo']}:{i}")) not in (None, "none")]
+                 if (pid := truth.get(f"{row['photo']}:{i}")) not in (None, "none", *UNKNOWN)]
     vectors = np.asarray([emb[f["e"]] for _, f, _ in confirmed])
     print(" method faces groups loose pairwise_p pairwise_r pairwise_f1 bcubed_p bcubed_r bcubed_f1")
     for method in ("hdbscan", "average"):
@@ -61,7 +61,7 @@ def leave_one_out_trials(raw, emb, ref_emb, ref_ids, corrections, bank="refs+con
     confirmed = [
         (f"{row['photo']}:{i}", truth[f"{row['photo']}:{i}"], f)
         for row in raw for i, f in enumerate(row["faces"])
-        if truth.get(f"{row['photo']}:{i}") not in (None, "none")
+        if truth.get(f"{row['photo']}:{i}") not in (None, "none", *UNKNOWN)
     ]
     bank_e, bank_p = list(ref_emb), list(ref_ids)
     if bank == "refs+confirmed":
