@@ -280,6 +280,30 @@ test('new staff: only an admin changes status or deletes, and a hidden name stay
   await assertSucceeds(deleteDoc(theirs));
 });
 
+const guestProfile = (extra = {}) => ({ email: 'guest@example.com', regno: '', pid: '', status: 'approved', createdAt: serverTimestamp(), ...extra });
+const invite = () => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'guests/guest@example.com'), {}));
+
+test('an invited email creates a profile and votes like a student', async () => {
+  await invite();
+  const db = auth('g', 'guest@example.com');
+  await assertSucceeds(getDoc(doc(db, 'guests/guest@example.com')));
+  await assertSucceeds(getDoc(doc(db, 'meta/config')));
+  await assertFails(setDoc(doc(db, 'users/g'), guestProfile({ pid: 'S0001' })));
+  await assertFails(setDoc(doc(db, 'users/g'), guestProfile({ regno: '1234' })));
+  await assertSucceeds(setDoc(doc(db, 'users/g'), guestProfile()));
+  await assertSucceeds(setDoc(doc(db, 'votes/fq2__g'), vote('g', '', 'fq2')));
+});
+
+test('guests need an invitation and a verified email, and nobody can invite themselves', async () => {
+  const db = auth('g', 'guest@example.com');
+  await assertFails(setDoc(doc(db, 'guests/guest@example.com'), {}));
+  await assertFails(setDoc(doc(db, 'users/g'), guestProfile()));
+  await invite();
+  await assertFails(setDoc(doc(auth('g', 'guest@example.com', false), 'users/g'), guestProfile()));
+  await assertFails(getDoc(doc(auth('x', 'other@example.com'), 'guests/guest@example.com')));
+  await assertSucceeds(setDoc(doc(admin(), 'guests/two@example.com'), {}));
+});
+
 test('browser clients cannot read or write private storage objects', async () => {
   const storage = env.unauthenticatedContext().storage(`gs://${projectId}`);
   await assertFails(getBytes(ref(storage, 'pending/unauthenticated/photo.jpg')));

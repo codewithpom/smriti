@@ -1,5 +1,4 @@
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const EMAIL_RE = /^rkmv\d+@gmail\.com$/i;
 let jwksCache;
 let jwksExpiry = 0;
 
@@ -37,7 +36,9 @@ export async function verifyToken(token, env, { fetcher = fetch, now = Date.now(
     if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
     if (claims.aud !== env.FIREBASE_PROJECT_ID || claims.iss !== `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`) return null;
     if (!Number.isFinite(claims.exp) || claims.exp <= Math.floor(now / 1000) || typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128) return null;
-    if (claims.email_verified !== true || typeof claims.email !== 'string' || (!EMAIL_RE.test(claims.email) && !isAdmin(claims.email, env))) return null;
+    // Any verified address may authenticate. Access needs an approved users/{uid} profile (requireApproved), which the
+    // Firestore rules only let roster students and invited guests create.
+    if (claims.email_verified !== true || typeof claims.email !== 'string') return null;
     const jwk = (await getJwks(fetcher, now)).find(key => key.kid === header.kid && key.kty === 'RSA');
     if (!jwk) return null;
     const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
