@@ -12,6 +12,13 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && request.auth.token.email.matches('^rkmv[0-9]+@gmail\\.com$');
     }
+    // Invited non-student accounts: admin-written guests/{lowercase email}. Kept here so no address is in the repo.
+    function guest() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/guests/$(request.auth.token.email.lower()));
+    }
     function regno() { return request.auth.token.email.split('@')[0].split('rkmv')[1]; }
     function rosterExists(r) {
       return exists(/databases/$(database)/documents/roster/$(r));
@@ -31,13 +38,24 @@ service cloud.firestore {
       allow read: if admin() || (validStudent() && r == regno());
       allow write: if admin(); // roster is imported from the admin dashboard, never by students
     }
+    match /guests/{email} {
+      allow read: if admin() || (signedIn() && request.auth.token.email_verified == true && request.auth.token.email.lower() == email);
+      allow write: if admin();
+    }
     match /users/{uid} {
-      allow create: if validStudent() && uid == request.auth.uid
-        && rosterExists(regno())
+      // A student takes regno and pid from the roster; a guest has neither.
+      function studentIds() {
+        return validStudent() && rosterExists(regno())
+          && request.resource.data.regno == regno()
+          && request.resource.data.pid == get(/databases/$(database)/documents/roster/$(regno())).data.pid;
+      }
+      function guestIds() {
+        return guest() && request.resource.data.regno == '' && request.resource.data.pid == '';
+      }
+      allow create: if signedIn() && uid == request.auth.uid
+        && (studentIds() || guestIds())
         && request.resource.data.keys().hasOnly(['email', 'regno', 'pid', 'status', 'createdAt'])
         && request.resource.data.email == request.auth.token.email
-        && request.resource.data.regno == regno()
-        && request.resource.data.pid == get(/databases/$(database)/documents/roster/$(regno())).data.pid
         && request.resource.data.createdAt == request.time
         && request.resource.data.status == (approvalRequired() ? 'pending' : 'approved'); // auto: the roster is the gate; an admin can still block
       allow read: if admin() || (signedIn() && uid == request.auth.uid);
@@ -122,7 +140,7 @@ service cloud.firestore {
       allow write: if admin();
     }
     match /meta/config {
-      allow read: if admin() || validStudent();
+      allow read: if admin() || validStudent() || guest();
       allow write: if admin()
         && request.resource.data.keys().hasOnly(['approval'])
         && request.resource.data.approval in ['auto', 'admin'];

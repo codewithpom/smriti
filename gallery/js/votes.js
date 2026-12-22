@@ -42,7 +42,7 @@ export async function loadProgress() {
 export async function submitVote(q, answer) {
   const u = me();
   if (!u || typeof answer !== 'string' || !answer || answer.length > 64) return { ok: false };
-  const regno = (u.email.match(/^rkmv(\d+)@/) || [])[1];
+  const regno = (u.email.match(/^rkmv(\d+)@/) || [])[1] || ''; // invited guests have none
   try {
     const { db, setDoc, doc, serverTimestamp } = await fs();
     await setDoc(doc(db, 'votes', voteId(q.id, u.uid)), {
