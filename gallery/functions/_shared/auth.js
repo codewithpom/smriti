@@ -57,17 +57,29 @@ export async function authenticate(request, env, options = {}) {
   return user ? { user, token } : { response: errorResponse(401, 'invalid_token') };
 }
 
-export async function profileFor(user, token, env, fetcher = fetch) {
+// Approved profiles are remembered for a short time per isolate, so one page load does not repeat the Firestore read for
+// /api/me and every /api/data/* call. Only 'approved' is cached: a pending user sees approval at once, and a block applies within the TTL.
+const PROFILE_TTL_MS = 30000;
+const profileCache = new Map();
+
+export async function profileFor(user, token, env, fetcher = fetch, now = Date.now()) {
+  const hit = profileCache.get(user.uid);
+  if (hit && hit.expires > now) return hit.profile;
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents/users/${encodeURIComponent(user.uid)}`;
   const response = await fetcher(url, { headers: { authorization: `Bearer ${token}` } });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error('profile_unavailable');
   const fields = (await response.json()).fields ?? {};
-  return {
+  const profile = {
     email: fields.email?.stringValue ?? user.email,
     regno: fields.regno?.stringValue ?? user.regno,
     status: fields.status?.stringValue ?? 'pending',
   };
+  if (profile.status === 'approved') {
+    if (profileCache.size > 500) profileCache.clear();
+    profileCache.set(user.uid, { profile, expires: now + PROFILE_TTL_MS });
+  }
+  return profile;
 }
 
 export async function requireApproved(request, env, options = {}) {
@@ -98,4 +110,4 @@ export function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 }
 
-export function resetJwksCache() { jwksCache = undefined; jwksExpiry = 0; }
+export function resetJwksCache() { jwksCache = undefined; jwksExpiry = 0; profileCache.clear(); }

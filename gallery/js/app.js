@@ -1,7 +1,7 @@
 // Hash router, shell wiring (theme, menu, nav state, open-question count, sign-in gate).
 import { store, load, onChange } from './store.js';
 import { el, ls } from './util.js';
-import { onUser, signIn, signOut, currentProfile, isAdmin } from './auth.js';
+import { onUser, signIn, signOut, currentProfile, fetchMe } from './auth.js';
 import * as lightbox from './views/lightbox.js';
 import * as gallery from './views/gallery.js';
 import * as discover from './views/discover.js';
@@ -89,12 +89,16 @@ let access = null; // cached check, cleared on every sign-in/out and on "Check a
 function firstUser() {
   return new Promise((resolve) => { const off = onUser((u) => { off(); resolve(u); }); });
 }
-// The slow part is two network round trips (the /api/me admin check and the Firestore profile), so they run together.
-async function verifyAccess(user) {
-  const [adminRes, profRes] = await Promise.allSettled([isAdmin(), currentProfile()]);
-  if (adminRes.status === 'fulfilled' && adminRes.value) return { state: 'ok', admin: true }; // admins need no roster entry (the Function checks ADMIN_EMAILS)
-  if (profRes.status === 'rejected') throw profRes.reason;
-  const p = profRes.value;
+// One /api/me round trip settles access for any account that already has a profile; only a first sign-in touches Firestore.
+async function verifyAccess() {
+  const me = await fetchMe();
+  if (me?.admin) return { state: 'ok', admin: true }; // admins need no roster entry (the Function checks ADMIN_EMAILS)
+  if (me?.exists) { // the server already read users/{uid}: no Firestore SDK needed
+    if (me.status === 'approved') return { state: 'ok', admin: false };
+    return { state: me.status === 'blocked' ? 'blocked' : 'pending' };
+  }
+  // First sign-in (no profile yet) or /api/me unreachable: the client checks the roster and creates the profile.
+  const p = await currentProfile();
   if (!p) return { state: 'invalid' };
   if (p.status !== 'approved') return { state: p.status === 'blocked' ? 'blocked' : 'pending' };
   return { state: 'ok', admin: false };
@@ -111,7 +115,13 @@ async function computeAccess() {
     const user = await firstUser();
     if (!user) { writeCache('', { state: 'signed-out' }); return { state: 'signed-out' }; }
     const cached = readCache(user.uid);
-    const real = verifyAccess(user).then((a) => { writeCache(user.uid, a); return a; });
+    const t0 = performance.now();
+    const real = verifyAccess().then((a) => {
+      writeCache(user.uid, a);
+      if (ls.get('smritiPerf')) console.info('[smriti] access check ms', Math.round(performance.now() - t0), a.state);
+      return a;
+    });
+    if (!cached) load().catch(() => { /* the gate below decides; the server enforces approval */ }); // data fetch overlaps the check
     if (!cached) return await real;
     // Returning member: open the app now, confirm in the background, and only redraw if the answer changed.
     real.then((a) => {
