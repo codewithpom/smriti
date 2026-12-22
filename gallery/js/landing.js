@@ -78,5 +78,5 @@ export function renderLanding(view, { onSignIn }) {
     el('section', { class: 'ld-steps' },
       el('h2', {}, 'How to get in'),
       el('ol', {}, ...STEPS.map(([h, p]) => el('li', {}, el('b', {}, h), el('span', {}, p))))),
-    el('p', { class: 'ld-foot small' }, 'Only rkmv<registration number>@gmail.com accounts on the class roster can sign in.')));
+    el('p', { class: 'ld-foot small' }, 'Only rkmv<registration number>@gmail.com accounts on the class roster, and invited emails, can sign in.')));
 }

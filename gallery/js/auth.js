@@ -35,25 +35,25 @@ export async function getToken() {
 
 // {uid, status, ...} from users/{uid}, creating it on first sign-in (roster membership is the gate).
 // New users start 'pending' while meta/config says approval is 'admin', otherwise 'approved'.
-// Returns null when the account is not a verified rkmv<digits>@gmail.com student on the roster.
+// Returns null when the account is neither a verified student on the roster nor an invited guest.
 // Not cached: the sign-in gate re-reads it on "Check again", so an approval shows up without a reload.
 export async function currentProfile() {
   const u = auth.currentUser;
-  const m = u && u.emailVerified && STUDENT.exec((u.email || '').toLowerCase());
-  if (!m) return null;
+  if (!u || !u.emailVerified || !u.email) return null;
   const { db, doc, getDoc, setDoc, serverTimestamp } = await fs();
   const ref = doc(db, 'users', u.uid);
   const snap = await getDoc(ref);
   if (snap.exists()) return { uid: u.uid, ...snap.data() };
-  const regno = m[1];
-  const roster = await getDoc(doc(db, 'roster', regno));
-  if (!roster.exists()) return null;
+  const email = u.email.toLowerCase();
+  const regno = STUDENT.exec(email)?.[1] ?? '';
+  const entry = await getDoc(regno ? doc(db, 'roster', regno) : doc(db, 'guests', email));
+  if (!entry.exists()) return null;
   let status = 'approved';
   try {
     const config = await getDoc(doc(db, 'meta', 'config'));
     if (config.exists() && config.data().approval === 'admin') status = 'pending';
   } catch { /* unreadable config counts as automatic approval */ }
-  const profile = { email: u.email, regno, pid: roster.data().pid, status, createdAt: serverTimestamp() };
+  const profile = { email: u.email, regno, pid: regno ? entry.data().pid : '', status, createdAt: serverTimestamp() };
   await setDoc(ref, profile);
   return { uid: u.uid, ...profile };
 }

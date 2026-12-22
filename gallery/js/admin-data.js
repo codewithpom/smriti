@@ -22,17 +22,28 @@ export async function seedRoster(people) {
   return students.length;
 }
 
-// Admin only: let extra students in. Takes pasted text (commas, spaces or lines), keeps only rkmv<digits>@gmail.com.
-// pid is S<regno>, the same shape the pipeline uses; merge keeps the name and pid of students already imported.
+// Admin only: let more people in. Takes pasted text (commas, spaces or lines). rkmv<digits>@gmail.com goes on the
+// roster (pid is S<regno>, as the pipeline uses; merge keeps names already imported); any other address is an invited guest.
 export async function addRoster(text) {
   const found = String(text).toLowerCase().split(/[\s,;]+/).filter(Boolean);
-  const regnos = [...new Set(found.map((s) => /^rkmv(\d+)@gmail\.com$/.exec(s)?.[1]).filter(Boolean))];
-  for (let i = 0; i < regnos.length; i += 400) {
+  const regnos = new Set(), guests = new Set();
+  let skipped = 0;
+  for (const value of found) {
+    const regno = /^rkmv(\d+)@gmail\.com$/.exec(value)?.[1];
+    if (regno) regnos.add(regno);
+    else if (/^[^@/]+@[^@/]+\.[^@/]+$/.test(value)) guests.add(value);
+    else skipped++;
+  }
+  const writes = [
+    ...[...regnos].map((r) => [doc(db, 'roster', r), { pid: `S${r}` }]),
+    ...[...guests].map((email) => [doc(db, 'guests', email), { addedAt: serverTimestamp() }]),
+  ];
+  for (let i = 0; i < writes.length; i += 400) {
     const batch = writeBatch(db);
-    regnos.slice(i, i + 400).forEach((r) => batch.set(doc(db, 'roster', r), { pid: `S${r}` }, { merge: true }));
+    writes.slice(i, i + 400).forEach(([ref, data]) => batch.set(ref, data, { merge: true }));
     await batch.commit();
   }
-  return { added: regnos.length, skipped: found.length - found.filter((s) => /^rkmv\d+@gmail\.com$/.test(s)).length };
+  return { added: regnos.size + guests.size, skipped };
 }
 
 export async function approveUsers(uids) {

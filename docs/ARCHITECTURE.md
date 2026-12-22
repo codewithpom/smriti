@@ -15,7 +15,7 @@ The only custom auth code is one small token check in `functions/_shared/auth.js
 
 ## Request flow
 1. Browser signs in with Google and gets a Firebase ID token.
-2. `GET /api/data/<name>` sends the token. The Function verifies it (RS256, audience, issuer, expiry, verified email, `rkmv<digits>@gmail.com`) and then asks Firestore whether the user is `approved`, **using the user's own token** so the security rules apply and no service account lives in the Function.
+2. `GET /api/data/<name>` sends the token. The Function verifies it (RS256, audience, issuer, expiry, verified email) and then asks Firestore whether the user is `approved`, **using the user's own token** so the security rules apply and no service account lives in the Function.
 3. Votes go straight from the browser to Firestore. The rules decide who can write what.
 4. An admin (or the scheduled job with a service account) runs `tally.py` to settle questions, writes `meta/progress`, and exports `corrections.json`.
 5. The pipeline re-matches faces and rebuilds the data files. Settled questions disappear from the queue.

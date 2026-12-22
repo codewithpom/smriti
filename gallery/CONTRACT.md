@@ -41,6 +41,7 @@ Valid student: token `email` matches `rkmv<digits>@gmail.com`, `email_verified =
 - `staff_extra/{id}`: `{name, qid, addedBy, ts, status}`. `id = "STAFF_N_" + slug` as in `people_store.add_staff`; name 2-60 characters; `qid` is the face or cluster question it was added from. Create: approved writer, `status == 'live'`, server timestamp. Read: approved users for `live` and `confirmed`, plus the creator and admins. Update: admin only, `status` only (`live` | `confirmed` | `hidden`). Delete: admin only. Visible to everyone at once and listed first on its `qid`; the admin export confirms or hides it from the votes and sends `staff: [{id,name}]` with the corrections, which the scan creates before applying answers.
 - `unknown_maharaj` / `unknown_staff` answers become a face `status` with `person: null`. They are never reference embeddings; the People page lists their photos.
 - Everything else denied.
+- `guests/{email}` (lowercase): invited non-student accounts. Admin writes; the owner reads their own. A guest's `users/{uid}` has empty `regno` and `pid`. Functions accept any verified email, so the approved profile is the access gate; remove access by blocking the user (deleting the guest doc does not revoke an existing profile).
 - Admin = email in a list inside `firestore.rules` (currently `codewithpom@gmail.com`; add more maintainers there and in the `ADMIN_EMAILS` Pages secret).
 
 ### Read/write budget (Spark: 50k reads/day, 20k writes/day)

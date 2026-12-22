@@ -26,7 +26,7 @@ If that sounds like something you'd like to help with, you're very welcome. See 
 - **Duplicate detection.** Each photo gets a perceptual hash (DCT pHash), computed identically in the browser and the pipeline. The upload page warns about photos already in the archive before anything is sent, and the pipeline drops duplicates. Existing duplicates in the archive are hidden without being deleted.
 - **Storage switch.** Workers KV (free, no card, 1 GB) or R2 (free up to 10 GB, card on file), chosen with a radio button in Admin > Ingest. "Copy data now" migrates every key and verifies it.
 - **Crowd review.** Students answer short questions ("Is this Asha?", "Where was this taken?"). A weighted vote settles each one and disputes go to an admin. They can add a missing student or staff member, or mark a face as an unknown Maharaj or unknown staff.
-- **Google sign-in, locked to the batch.** Only verified `rkmv<registration number>@gmail.com` accounts that are on the roster get in. An admin can add emails and block accounts. An admin can also switch on approval mode, so each new student waits to be approved.
+- **Google sign-in, locked to the batch.** Only verified `rkmv<registration number>@gmail.com` accounts that are on the roster get in. An admin can invite other emails and block accounts. An admin can also switch on approval mode, so each new student waits to be approved.
 - **Student uploads** with server-side validation and per-student quotas. Photos are processed straight away and published after admin approval.
 - **Admin dashboard.** Manage users, resolve disputes, review uploads, watch per-student stats, export settled answers.
 - **Unnamed people, named later.** Faces that match nobody are grouped automatically into stable unnamed people (the same group keeps its id between scans). Name a group once in Review and every face in it is labelled, like Google Photos and Immich.
@@ -163,7 +163,7 @@ Storage migration uses two selectors: `STORAGE_BACKEND` chooses where the Python
 
 The **Repair cached recovery embeddings** workflow is a one-time operation on `automation/scan`. It prepares a separate repaired backup, commits that encrypted snapshot, then revalidates live state and applies the KV repair. If cloud application fails after the backup commit, retain that committed encrypted recovery snapshot and investigate before rerunning; the workflow intentionally refuses to prepare from an already prepared snapshot.
 
-The `rkmv<number>@gmail.com` email pattern belongs to the school this was built for. Change it in `firestore.rules`, `gallery/js/auth.js` and `gallery/functions/_shared/auth.js` for your own deployment.
+The `rkmv<number>@gmail.com` email pattern belongs to the school this was built for. Change it in `firestore.rules`, `gallery/js/auth.js` and `gallery/js/admin-data.js` for your own deployment.
 
 ### Free-tier budget
 
@@ -184,7 +184,7 @@ Photos of minors and face data are the sensitive part, so the rules are strict a
 
 | Threat | Control |
 |---|---|
-| Someone outside the batch signs in | Firestore rules and the Function both require `email_verified`, the email pattern, and a roster entry |
+| Someone outside the batch signs in | Firestore rules create a profile only for a roster student or an admin-invited email, both verified, and the Function serves data only to an approved profile |
 | A student unblocks or promotes themselves | `users` can only be created for a roster member through Google sign-in, with a server timestamp; only an admin can change `status` (tested) |
 | Students admitted without review | Approval mode in `meta/config`: `auto` (default) approves a roster student on first sign-in; `admin` keeps new users `pending` until an admin approves them (tested) |
 | Vote tampering or ballot stuffing | One doc per `{question}__{uid}`; rules force own uid, approved status, an exact payload shape, answer format and a matching question type. An update must wait 10 seconds after the stored vote, which caps update loops (tested) |

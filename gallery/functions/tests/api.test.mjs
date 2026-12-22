@@ -77,6 +77,18 @@ test('data route requires approval and allows only contract names', async () => 
   assert.equal(pending.status, 403);
 });
 
+test('a non-rkmv account gets data only with an approved profile, and is never admin', async () => {
+  const bucket = r2();
+  await bucket.put('data/photos.json', new TextEncoder().encode('[1]'));
+  const env = { ...ENV, PHOTOS: bucket };
+  const as = (uid) => ({ jwt: token({ uid, email: 'guest@example.com' }) });
+  const data = (uid) => getData({ request: request('/api/data/photos', as(uid)), env, params: { name: 'photos' } });
+  assert.equal((await data('stranger')).status, 403);
+  statusByUid.set('guest', 'approved');
+  assert.equal((await data('guest')).status, 200);
+  assert.equal((await (await getMe({ request: request('/api/me', as('guest')), env })).json()).admin, false);
+});
+
 test('data route enforces the full name contract and authentication', async () => {
   const bucket = r2();
   const env = { ...ENV, PHOTOS: bucket };
@@ -126,7 +138,7 @@ test('me reports profile and admin status; malformed or absent tokens fail close
   assert.equal((await admin.json()).admin, true);
   const denied = await getMe({ request: new Request('https://gallery.test/api/me'), env: ENV });
   assert.equal(denied.status, 401);
-  const invalid = await getMe({ request: request('/api/me', { jwt: token({ email: 'x@example.com' }) }), env: ENV });
+  const invalid = await getMe({ request: request('/api/me', { jwt: token({ verified: false }) }), env: ENV });
   assert.equal(invalid.status, 401);
 });
 

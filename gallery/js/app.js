@@ -170,7 +170,7 @@ function showGate(acc) {
       el('div', { class: 'rv-actions' }, out));
   } else if (acc.state === 'invalid') {
     renderScreen('This account cannot sign in',
-      el('p', { class: 'muted', text: 'Only rkmv<registration number>@gmail.com accounts on the class roster can sign in. Sign out and use the right account.' }),
+      el('p', { class: 'muted', text: 'Only rkmv<registration number>@gmail.com accounts on the class roster, and invited emails, can sign in. Sign out and use the right account.' }),
       el('div', { class: 'rv-actions' }, out));
   } else {
     renderScreen('Could not check your access',

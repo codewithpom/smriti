@@ -143,16 +143,16 @@ export function mount(root, ctx) {
         status.textContent = `Roster imported: ${await seedRoster(await r.json())} students.`;
       } catch (e) { status.textContent = e.message; }
     }, 'btn btn-quiet');
-    const emails = el('textarea', { class: 'input', rows: '3', 'aria-label': 'Student emails to add', placeholder: 'rkmv1234@gmail.com, rkmv5678@gmail.com' });
+    const emails = el('textarea', { class: 'input', rows: '3', 'aria-label': 'Emails to add', placeholder: 'rkmv1234@gmail.com, rkmv5678@gmail.com' });
     const addBtn = button('Add students', async () => {
       try {
         const { added, skipped } = await addRoster(emails.value);
-        status.textContent = `${added} student${added === 1 ? '' : 's'} can now sign in.${skipped ? ` Skipped ${skipped} that are not rkmv<number>@gmail.com.` : ''}`;
+        status.textContent = `${added} account${added === 1 ? '' : 's'} can now sign in.${skipped ? ` Skipped ${skipped} that are not email addresses.` : ''}`;
         if (added) emails.value = '';
       } catch (e) { status.textContent = e.message; }
     });
     body.append(el('h2', { text: 'Users' }), toggle, el('div', { class: 'rv-actions' }, seed, approveAll),
-      el('label', { class: 'muted small', text: 'Add more students (one email per line, or comma-separated)' }), emails, el('div', { class: 'rv-actions' }, addBtn), el('ul', { class: 'plain admin-list' }, list.map((u) => el('li', {},
+      el('label', { class: 'muted small', text: 'Add students or invited emails (one per line, or comma-separated)' }), emails, el('div', { class: 'rv-actions' }, addBtn), el('ul', { class: 'plain admin-list' }, list.map((u) => el('li', {},
       el('span', { class: 'admin-main' }, el('strong', { text: u.email || u.uid }), el('span', { class: 'muted small', text: `${u.pid || ''} · ${u.status}` })),
       u.status !== 'approved' && button('Approve', () => changeUser(u.uid, 'approved')),
       u.status !== 'blocked' && button('Block', () => changeUser(u.uid, 'blocked'), 'btn btn-quiet')))));
