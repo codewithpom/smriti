@@ -29,6 +29,7 @@ The only custom auth code is one small token check in `functions/_shared/auth.js
 - **Extra people are moderated.** Every student reads `people_extra`, and names are set at creation, so a new entry starts `pending` and only an admin can approve it or fix its name. The cost: a person a student adds appears to other students only after an admin approves them.
 - **Rules cannot rate-limit**, so the design bounds damage instead: id format and length limits, per-student upload quota, admin Stats. The vote update throttle (10 seconds after the stored `ts`) caps update loops but not delete-then-create loops.
 - **Images are not token-gated.** A Function per image would exceed 100k requests a day on a single grid load. Trade-off documented in the README; unguessable filenames are the planned mitigation.
+- **Photos are cached for good, portraits are not.** A photo's name never changes, so `_headers` marks `/img/*` immutable (`private`, one year). Portraits can be replaced under the same name, so the publish step also copies them to `/avatars/`, which the app uses. `404.html` keeps a not-yet-deployed image from being answered with `index.html` and cached.
 - **Face matching proposes, humans decide.** Low-confidence matches never auto-confirm. A cluster answer settles many faces at once, which is why clusters are asked first.
 - **Local pipeline, optional CI.** The heavy steps use environment variables for paths (`RKMV_SOURCE`, `RKMV_PEOPLE`) so the same scripts run on a laptop or a runner.
 

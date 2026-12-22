@@ -28,6 +28,7 @@ class ObfuscateTest(unittest.TestCase):
                 self.assertNotIn("S1", ref)
             self.assertNotEqual(photos["web"], photos["thumb"])
             self.assertEqual(photos["id"], "p1")  # ids stay; only URLs are hidden
+            self.assertEqual([p.name for p in (out / "avatars").iterdir()], [Path(avatar).name])
             names = sorted(p.name for p in (out / "img").iterdir())
             self.assertEqual(len(names), 3)
             # same key, same path -> same name (stable across deploys)
