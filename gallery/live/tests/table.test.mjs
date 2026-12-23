@@ -9,6 +9,12 @@ async function open(w, game, seats, isPrivate = false) {
   return { id, host, a: await w.join(w.table(id), A) };
 }
 const state = (c) => c.ws.last('state');
+// Seat 1 calls; whoever wins leaves white to seat 0.
+async function toss(a, b) {
+  await b.say({ t: 'move', move: { call: 'heads' } });
+  const winner = state(a).turn[0];
+  await [a, b][winner].say({ t: 'move', move: { choose: winner === 0 ? 'white' : 'black' } });
+}
 
 test('chess from sitting down to the leaderboard; only the player to move can move', async () => {
   const w = await world();
@@ -20,6 +26,7 @@ test('chess from sitting down to the leaderboard; only the player to move can mo
   assert.equal(state(a).status, 'playing'); // full table starts by itself
   assert.equal(state(b).you, 1);
   assert.equal(state(s).spectators, 1);
+  await toss(a, b);
   assert.equal(state(s).legal ?? null, null);
   assert.equal(state(b).legal ?? null, null);
   assert.ok(state(a).legal.length === 20);
@@ -71,13 +78,18 @@ test('a secret hand cricket pick does not leak through any message', async () =>
   const { id, a } = await open(w, 'handcricket', 2);
   const b = await w.join(w.table(id), B);
   await b.say({ t: 'sit' });
-  const seen = b.ws.sent.length;
-  await a.say({ t: 'move', move: { pick: 4 } });
-  const after = b.ws.sent.slice(seen);
+  await b.say({ t: 'move', move: { call: 'heads' } });
+  const winner = state(a).turn[0];
+  await [a, b][winner].say({ t: 'move', move: { choose: 'bat' } });
+  const { striker, bowler } = state(a).view;
+  const other = [a, b][bowler];
+  const seen = other.ws.sent.length;
+  await [a, b][striker].say({ t: 'move', move: { pick: 4 } });
+  const after = other.ws.sent.slice(seen);
   assert.ok(after.length > 0);
   // `legal` lists every pick 1-6 for whoever still has to choose, so it says nothing about the other seat.
-  for (const m of after) assert.ok(!/"pick":4|"picks":\[4/.test(JSON.stringify({ ...m, legal: null })));
-  assert.deepEqual(state(b).view.picked, [true, false]);
+  for (const m of after) assert.ok(!/"pick":4|"bat":4/.test(JSON.stringify({ ...m, legal: null })));
+  assert.deepEqual(state(other).view.picked, [striker]);
 });
 
 test('private tables refuse strangers until they are invited', async () => {
@@ -101,6 +113,7 @@ test('timers: an absent chess player forfeits, and a quick forfeit is not ranked
   assert.equal(w.table(id).ctxForTest.alarm, null); // a waiting table costs nothing
   await b.say({ t: 'sit' });
   assert.ok(w.table(id).ctxForTest.alarm > Date.now());
+  await toss(a, b);
   const real = Date.now;
   Date.now = () => real() + 181000;
   try { await w.table(id).alarm(); await w.settle(); } finally { Date.now = real; }

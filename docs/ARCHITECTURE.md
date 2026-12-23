@@ -2,7 +2,7 @@
 
 ![Map of the phone, Cloudflare, Google and GitHub parts, and the scan flowchart](img/architecture.png)
 
-The interactive version, with a path for each job and the download speed test, is [`architecture.html`](architecture.html). GitHub shows its source, so download it and open it in a browser.
+The interactive version, with a path for each job and the loading times, is [`architecture.html`](architecture.html). GitHub shows its source, so download it and open it in a browser.
 
 ## Constraint that shaped everything
 Zero paid services, student data of minors, and a few hundred users who show up all at once. Every choice below follows from those three.

@@ -1,0 +1,426 @@
+/* Chess: wooden board, drawn pieces, move effects. Colours fall back when arcade.css variables are absent. */
+.cx {
+  --cx-light: #f6dfb4;
+  --cx-dark: #b7784a;
+  --cx-frame: #6d3f22;
+  --cx-hi: var(--g-sun, #ffd23f);
+  --cx-hot: var(--g-pink, #ff4d8d);
+  --cx-go: var(--g-lime, #7ed957);
+  --cx-ink: var(--g-ink, var(--text));
+  --cx-card: var(--g-card, var(--surface));
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  max-width: 520px;
+  color: var(--cx-ink);
+}
+.cx [hidden] {
+  display: none !important;
+}
+.cx-toss:empty {
+  display: none;
+}
+.cx-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cx-chip {
+  justify-self: center;
+  margin: 0;
+  padding: 4px 18px;
+  border-radius: 999px;
+  background: var(--cx-hi);
+  color: #2b1b0e;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.cx-chip[data-tone='good'] {
+  background: var(--cx-go);
+}
+.cx-chip[data-tone='bad'] {
+  background: var(--cx-hot);
+  color: #2a0413;
+}
+.cx-chip[data-tone='wait'] {
+  background: var(--g-sky, #7cd4ff);
+}
+
+.cx-player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 10px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  background: var(--cx-card);
+}
+.cx-player.is-turn {
+  border-color: var(--cx-hi);
+  box-shadow: 0 0 0 3px var(--cx-hi);
+}
+.cx-face:empty {
+  display: none;
+}
+.cx-who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cx-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cx-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #8a6a4a;
+  border-radius: 50%;
+}
+.cx-dot[data-colour='w'] {
+  background: #fff8ea;
+}
+.cx-dot[data-colour='b'] {
+  background: #2b2140;
+}
+.cx-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 22px;
+}
+.cx-tray:has(.cx-art) {
+  padding: 0 10px 0 4px;
+  border-radius: 999px;
+  background: #d9b98a;
+  color: #2b1b0e;
+}
+.cx-tray .cx-art {
+  width: 22px;
+  height: 22px;
+  margin-right: -6px;
+}
+.cx-lead {
+  margin-left: 12px;
+  font-size: 13px;
+}
+
+.cx-stage {
+  position: relative;
+  padding: 10px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #8d5530, var(--cx-frame) 45%, #4b2814);
+  box-shadow: 0 10px 24px rgb(40 20 5 / 0.35), inset 0 0 0 2px rgb(255 225 170 / 0.35);
+}
+.cx-stage.shake {
+  animation: cx-shake 0.45s ease-in-out;
+}
+.cx-board {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  border: 2px solid #3d200f;
+  border-radius: 4px;
+}
+.cx-sq {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--cx-light);
+  color: #6d3f22;
+  font: inherit;
+}
+.cx-sq[data-tone='dark'] {
+  background-color: var(--cx-dark);
+  color: #ffe9c6;
+}
+/* Faint wood grain. */
+.cx-sq {
+  background-image: repeating-linear-gradient(96deg, rgb(110 60 20 / 0.08) 0 2px, transparent 2px 7px);
+}
+button.cx-sq.movable,
+button.cx-sq.target {
+  cursor: pointer;
+}
+.cx-sq.last {
+  box-shadow: inset 0 0 0 100px rgb(255 214 40 / 0.42);
+}
+.cx-sq.selected {
+  box-shadow: inset 0 0 0 100px rgb(80 200 120 / 0.55), inset 0 0 0 3px #176b35;
+}
+.cx-sq.target::after {
+  content: '';
+  position: absolute;
+  inset: 36%;
+  border-radius: 50%;
+  background: rgb(20 90 45 / 0.6);
+  pointer-events: none;
+}
+.cx-sq.capture::after {
+  inset: 3%;
+  background: none;
+  border: 4px solid rgb(200 20 70 / 0.85);
+}
+.cx-sq.check {
+  background-image: radial-gradient(circle, #ff2e5f 0 30%, rgb(255 46 95 / 0.55) 55%, transparent 78%);
+  animation: cx-alarm 0.9s ease-in-out infinite alternate;
+}
+.cx-sq:focus-visible {
+  z-index: 2;
+  outline: 4px solid #1667d9;
+  outline-offset: -4px;
+}
+.cx-slot {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+.cx-slot .cx-art {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 1px rgb(40 15 0 / 0.4));
+  transition: transform 0.15s;
+}
+.cx-sq.selected .cx-art {
+  transform: translateY(-7%) scale(1.08);
+}
+.cx-sq.mated .cx-art {
+  transform: rotate(82deg);
+  transition: transform 0.6s cubic-bezier(0.5, 0, 0.6, 1.6);
+}
+.cx-art path {
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.cx-art.cx-w .body {
+  fill: #fff8e8;
+  stroke: #4a2b14;
+}
+.cx-art.cx-w .line {
+  fill: none;
+  stroke: #4a2b14;
+}
+.cx-art.cx-w .dot {
+  fill: #4a2b14;
+}
+.cx-art.cx-b .body {
+  fill: #33254d;
+  stroke: #150c24;
+}
+.cx-art.cx-b .line {
+  fill: none;
+  stroke: #e9d8ff;
+}
+.cx-art.cx-b .dot {
+  fill: #e9d8ff;
+}
+.cx-rank,
+.cx-file {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+.cx-rank {
+  top: 2px;
+  left: 2px;
+}
+.cx-file {
+  right: 2px;
+  bottom: 2px;
+}
+
+.cx-burst {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.cx-burst i {
+  position: absolute;
+  inset: 0;
+}
+.cx-burst b {
+  position: absolute;
+  top: 42%;
+  left: 46%;
+  width: 9%;
+  height: 18%;
+  border-radius: 999px;
+  background: var(--cx-hot);
+  animation: cx-burst 0.65s ease-out forwards;
+}
+.cx-burst i:nth-child(odd) b {
+  background: var(--cx-hi);
+}
+
+.cx-promo {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgb(30 12 40 / 0.72);
+}
+.cx-pick {
+  width: 68px;
+  height: 68px;
+  padding: 4px;
+  border: 3px solid var(--cx-hi);
+  border-radius: 16px;
+  background: var(--cx-light);
+  color: #4a2b14;
+  cursor: pointer;
+  animation: cx-pop 0.25s ease-out;
+}
+.cx-pick .cx-art {
+  width: 100%;
+  height: 100%;
+}
+.cx-cancel {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.cx-moves {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 6px;
+  overflow-x: auto;
+  list-style: none;
+}
+.cx-moves li {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--cx-card);
+  font-size: 13px;
+}
+.cx-num {
+  color: var(--muted);
+}
+.cx-move {
+  min-width: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+}
+button.cx-move {
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+}
+.cx-move.is-current {
+  background: var(--cx-hi);
+  color: #2b1b0e;
+}
+
+.cx-controls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.cx-ctl {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  background: var(--cx-card);
+  color: var(--cx-ink);
+  cursor: pointer;
+}
+.cx-ctl.cx-main {
+  border-color: transparent;
+  background: var(--cx-hi);
+  color: #2b1b0e;
+}
+.cx-ctl:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cx-ctl svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+.cx-count {
+  justify-self: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@media (max-width: 420px) {
+  .cx-stage {
+    margin-inline: -8px;
+    padding: 4px;
+    border-radius: 10px;
+  }
+}
+
+@keyframes cx-shake {
+  20% { transform: translateX(-9px) rotate(-0.8deg); }
+  40% { transform: translateX(8px) rotate(0.8deg); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(4px); }
+}
+@keyframes cx-alarm {
+  to { background-color: #ff8aa8; }
+}
+@keyframes cx-burst {
+  to { transform: translateY(-260%) scale(0.2); opacity: 0; }
+}
+@keyframes cx-pop {
+  from { transform: scale(0.4); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx *,
+  .cx-stage.shake {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.games .cx { --cx-ink: var(--text); margin-inline: auto; max-width: min(520px, max(300px, calc(100vh - 210px))); }
+.games .cx-chip { color: #2b1b0e; }
