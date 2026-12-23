@@ -17,16 +17,17 @@ The only custom auth code is one small token check in `functions/_shared/auth.js
 1. Browser signs in with Google and gets a Firebase ID token.
 2. `GET /api/data/<name>` sends the token. The Function verifies it (RS256, audience, issuer, expiry, verified email) and then asks Firestore whether the user is `approved`, **using the user's own token** so the security rules apply and no service account lives in the Function.
 3. Votes go straight from the browser to Firestore. The rules decide who can write what.
-4. An admin (or the scheduled job with a service account) runs `tally.py` to settle questions, writes `meta/progress`, and exports `corrections.json`.
+4. After each vote the browser calls `POST /api/review/settle`. The Function counts the votes with the service account, and once a question is decided it updates `meta/progress`, queues a file under `review/corrections/` and requests a scan. `tally.py` still does the same for everything at once.
+   Open tabs listen to `meta/progress`, `people_extra` and `staff_extra`, so nobody has to reload or press a button.
 5. The pipeline re-matches faces and rebuilds the data files. Settled questions disappear from the queue.
 
 ## Firestore model
-`roster/{regno}` (seeded, read-only to users) | `users/{uid}` (created `approved` on first sign-in, or `pending` in admin approval mode; an admin can block) | `votes/{qid}__{uid}` (one per student per question) | `meta/progress` (single doc on purpose, to protect the read quota) | `meta/config` (`{approval: 'auto'|'admin'}`, admin-writable; a missing doc means `auto`) | `people_extra/{pid}` (moderated: `pending` until an admin approves) | `overrides/{qid}` (admin only)
+`roster/{regno}` (seeded, read-only to users) | `users/{uid}` (created `approved` on first sign-in, or `pending` in admin approval mode; an admin can block) | `votes/{qid}__{uid}` (one per student per question) | `meta/progress` (single doc on purpose, to protect the read quota) | `meta/config` (`{approval: 'auto'|'admin'}`, admin-writable; a missing doc means `auto`) | `people_extra/{pid}` (`live` at once for a roster student, `approved` after three matching votes or by an admin) | `overrides/{qid}` (admin only)
 
 ## Decisions worth knowing
 - **One progress document, not a collection.** 350 students reading 1,200 settled-question docs would blow the 50k-reads-a-day free limit. One doc is one read.
 - **Approval mode is a switch.** `meta/config.approval` is `auto` (the default, and what a missing doc means), where a roster student is approved on first sign-in, or `admin`, where new users wait as `pending`. Auto suits a roster the school built; admin mode suits one that may hold addresses nobody claimed.
-- **Extra people are moderated.** Every student reads `people_extra`, and names are set at creation, so a new entry starts `pending` and only an admin can approve it or fix its name. The cost: a person a student adds appears to other students only after an admin approves them.
+- **Extra people go live without an admin.** A registration number must be in the roster, so an entry can only name a real student. It is `live` at once, others are asked to confirm it, and three matching votes make it `approved`. An admin can remove or correct it at any time. The cost: a wrong name or batch on a real number is visible until someone fixes it.
 - **Rules cannot rate-limit**, so the design bounds damage instead: id format and length limits, per-student upload quota, admin Stats. The vote update throttle (10 seconds after the stored `ts`) caps update loops but not delete-then-create loops.
 - **Images are not token-gated.** A Function per image would exceed 100k requests a day on a single grid load. Trade-off documented in the README; unguessable filenames are the planned mitigation.
 - **Photos are cached for good, portraits are not.** A photo's name never changes, so `_headers` marks `/img/*` immutable (`private`, one year). Portraits can be replaced under the same name, so the publish step also copies them to `/avatars/`, which the app uses. `404.html` keeps a not-yet-deployed image from being answered with `index.html` and cached.

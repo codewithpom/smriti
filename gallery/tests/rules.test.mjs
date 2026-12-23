@@ -311,3 +311,17 @@ test('browser clients cannot read or write private storage objects', async () =>
     contentType: 'image/jpeg',
   }));
 });
+
+test('a new student is visible to every approved member at once and carries its question', async () => {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'users/other'), { status: 'approved' }));
+  await assertSucceeds(setDoc(doc(student(), 'people_extra/S0001'), { ...extraPerson(), status: 'live', qid: 'c12' }));
+  const other = auth('other', 'rkmv1234@gmail.com');
+  assert.equal((await assertSucceeds(getDocs(query(collection(other, 'people_extra'), where('status', 'in', ['live', 'approved']))))).size, 1);
+  await assertFails(updateDoc(doc(student(), 'people_extra/S0001'), { status: 'approved' }));
+  await assertSucceeds(updateDoc(doc(admin(), 'people_extra/S0001'), { status: 'approved' }));
+});
+
+test('a new student cannot start approved or point at a malformed question', async () => {
+  await assertFails(setDoc(doc(student(), 'people_extra/S0001'), { ...extraPerson(), status: 'approved', qid: 'c12' }));
+  await assertFails(setDoc(doc(student(), 'people_extra/S0001'), { ...extraPerson(), status: 'live', qid: 'zzz' }));
+});

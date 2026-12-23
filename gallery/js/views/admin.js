@@ -1,6 +1,7 @@
 import { el, imgUrl } from '../util.js';
 import { getToken, isAdmin, currentProfile } from '../auth.js';
-import { getProgress, listAllVotes, listOverrides, listUsers, saveOverride, saveProgress, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode, listExtraStaff, setExtraStaffStatus, deleteExtraStaff } from '../admin-data.js';
+import { getProgress, listAllVotes, listOverrides, listUsers, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode, listExtraStaff, setExtraStaffStatus, deleteExtraStaff } from '../admin-data.js';
+import { settle } from '../votes.js';
 
 const TABS = ['Users', 'Disputes', 'Uploads', 'Ingest', 'Stats', 'New people', 'Export'];
 // Crowd answers become the corrections file, and staff added from Review are checked against them.
@@ -61,6 +62,8 @@ export function tally(questions, votes, users) {
 
 export function mount(root, ctx) {
   let tab = 'Users';
+  let settling = false, settledAll = false;
+  const catchUpLine = el('p', { class: 'muted small', role: 'status', 'aria-live': 'polite' });
   const uploadObjectUrls = new Set();
   const status = el('p', { class: 'admin-status muted', role: 'status', 'aria-live': 'polite' });
   const body = el('section', { class: 'admin-panel', id: 'admin-panel', role: 'tabpanel' });
@@ -162,16 +165,60 @@ export function mount(root, ctx) {
     catch (e) { status.textContent = e.message; }
   }
   async function disputes() {
-    const [{ disputed = [], settled = {} }, votes, overrides] = await Promise.all([getProgress(), listAllVotes(), listOverrides()]);
+    const [{ disputed = [] }, votes, overrides] = await Promise.all([getProgress(), listAllVotes(), listOverrides()]);
     const counts = new Map();
     for (const vote of votes) if (disputed.includes(vote.qid)) counts.set(vote.qid, (counts.get(vote.qid) || 0) + 1);
     body.append(el('h2', { text: 'Disputes' }));
     for (const qid of disputed) {
       const answer = el('input', { class: 'input', type: 'text', maxlength: '64', 'aria-label': `Chosen answer for ${qid}`, value: overrides[qid] || '' });
       body.append(el('article', { class: 'admin-row' }, el('strong', { text: qid }), el('span', { class: 'muted small', text: `${counts.get(qid) || 0} votes` }), answer,
-        button('Set answer', async () => { try { await saveOverride(qid, answer.value); await saveProgress({ settled: { ...settled, [qid]: true }, disputed: disputed.filter((id) => id !== qid) }); status.textContent = 'Answer saved.'; await render(); } catch (e) { status.textContent = e.message; } })));
+        button('Set answer', () => setAnswer(qid, answer.value))));
     }
     if (!disputed.length) body.append(el('p', { class: 'muted', text: 'No disputed questions.' }));
+  }
+  async function setAnswer(qid, value) {
+    if (!value) { status.textContent = 'Type an answer first.'; return; }
+    const result = await settle({ qid, answer: value });
+    if (!result.ok) { status.textContent = `Could not save the answer: ${result.data.error}`; return; }
+    await render();
+    status.textContent = 'Answer saved.';
+  }
+  // Approving goes through the server so open questions update too. The direct status write is the fallback.
+  async function approveNew(id, fallback, done) {
+    try {
+      const result = await settle({ pid: id });
+      if (!result.ok) await fallback();
+      await render();
+      status.textContent = result.ok ? done : `Approved, but open questions were not updated: ${result.data.error}`;
+    } catch (e) { status.textContent = e.message; }
+  }
+  // Settles people approved earlier that the server has not handled yet, one at a time.
+  async function catchUp(students) {
+    if (settling) return;
+    settling = true;
+    try {
+      const [progress, staff] = await Promise.all([getProgress(), listExtraStaff()]);
+      const done = progress.people || {};
+      const all = progress.fullTally !== true && !settledAll;
+      // The full pass covers everyone approved so far, so nobody is settled twice.
+      const waiting = all ? [] : [...students.filter((p) => p.status === 'approved'), ...staff.filter((s) => s.status === 'confirmed')].filter((p) => !done[p.id]);
+      let failed = 0, error = '';
+      for (const [i, person] of waiting.entries()) {
+        catchUpLine.textContent = `Updating open questions: ${i + 1} of ${waiting.length}…`;
+        const result = await settle({ pid: person.id });
+        if (!result.ok) { failed++; error = result.data.error; }
+      }
+      if (all) {
+        catchUpLine.textContent = 'Counting all votes…';
+        const result = await settle({ all: true });
+        if (result.ok) settledAll = true;
+        else { failed++; error = result.data.error; }
+      }
+      if (failed) catchUpLine.textContent = `Some open questions were not updated: ${error}`;
+      else catchUpLine.textContent = waiting.length || all ? 'Open questions are up to date.' : '';
+    } catch (e) {
+      catchUpLine.textContent = `Could not update open questions: ${e.message}`;
+    } finally { settling = false; }
   }
   async function uploads() {
     const { items = [], queuedItems = [], queued = 0 } = await api('uploads');
@@ -353,7 +400,7 @@ export function mount(root, ctx) {
   }
   async function newPeople() {
     const list = (await listExtraPeople()).sort((a, b) => a.reg_no.localeCompare(b.reg_no));
-    body.append(el('h2', { text: 'New people' }), el('p', { class: 'muted small', text: 'Students add people as pending; approve them to show everyone and include them in the download.' }));
+    body.append(el('h2', { text: 'New people' }), el('p', { class: 'muted small', text: 'New students are visible to everyone at once. Votes or an admin confirm them, and no download is needed. The download is only a manual backup.' }), catchUpLine);
     body.append(button('Download for the pipeline', () => {
       const data = list.filter((p) => p.status === 'approved').map(({ reg_no, name, batch }) => ({ reg_no, name, batch }));
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
@@ -374,17 +421,15 @@ export function mount(root, ctx) {
           try { await updateExtraPerson(p.id, name.value); p.name = name.value; status.textContent = 'Name saved.'; }
           catch (e) { status.textContent = e.message; }
         }), el('span', { class: 'muted', text: p.batch }), el('span', { class: 'pill', text: p.status || 'legacy' }),
-        p.status !== 'approved' && button('Approve', async () => {
-          try { await approveExtraPerson(p.id); await render(); status.textContent = 'Person approved.'; }
-          catch (e) { status.textContent = e.message; }
-        }), remove));
+        p.status !== 'approved' && button('Approve', () => approveNew(p.id, () => approveExtraPerson(p.id), 'Person approved.')), remove));
     }
     if (!list.length) body.append(el('p', { class: 'muted', text: 'No new students.' }));
     await newStaff();
+    catchUp(list); // not awaited: the tab is usable while it runs
   }
   async function newStaff() {
     const list = (await listExtraStaff()).sort((a, b) => a.name.localeCompare(b.name));
-    body.append(el('h2', { text: 'New staff' }), el('p', { class: 'muted small', text: 'Everyone sees these at once. Export confirms or hides them from the votes; Approve or Delete to decide now.' }));
+    body.append(el('h2', { text: 'New staff' }), el('p', { class: 'muted small', text: 'Everyone sees these at once. Votes confirm or hide them; Approve or Delete to decide now.' }));
     for (const s of list) {
       let armed = false;
       const remove = button('Delete', async () => {
@@ -393,10 +438,7 @@ export function mount(root, ctx) {
         catch (e) { status.textContent = e.message; }
       }, 'btn btn-quiet');
       body.append(el('article', { class: 'admin-row' }, el('strong', { text: s.name }), el('span', { class: 'pill', text: s.status }),
-        s.status !== 'confirmed' && button('Approve', async () => {
-          try { await setExtraStaffStatus(s.id, 'confirmed'); await render(); status.textContent = 'Staff member approved.'; }
-          catch (e) { status.textContent = e.message; }
-        }), remove));
+        s.status !== 'confirmed' && button('Approve', () => approveNew(s.id, () => setExtraStaffStatus(s.id, 'confirmed'), 'Staff member approved.')), remove));
     }
     if (!list.length) body.append(el('p', { class: 'muted', text: 'No new staff.' }));
   }
@@ -416,7 +458,7 @@ export function mount(root, ctx) {
         status.textContent = 'Sent. The next processing run applies it.';
       } catch (error) { status.textContent = error.message || 'Could not send corrections.'; }
     });
-    body.append(el('h2', { text: 'Export corrections' }), el('p', { class: 'muted', text: 'Apply the approved vote tally and download the correction file.' }), el('div', { class: 'rv-actions' }, link, send));
+    body.append(el('h2', { text: 'Export corrections' }), el('p', { class: 'muted', text: 'Answers are applied automatically. Use this only as a manual backup: apply the approved vote tally or download the correction file.' }), el('div', { class: 'rv-actions' }, link, send));
   }
   render();
   return { title: 'Administration', unmount() { for (const url of uploadObjectUrls) URL.revokeObjectURL(url); uploadObjectUrls.clear(); body.replaceChildren(); } };

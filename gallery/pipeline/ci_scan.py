@@ -127,22 +127,42 @@ def _add_new_staff(incoming):
 
 
 def _merge_corrections(remote):
-    payload = remote.get("review/corrections.json")
-    if payload is None:
-        return False
-    incoming = json.loads(payload.decode("utf-8"))
-    _add_new_staff(incoming)
+    """Merge the legacy review/corrections.json, then review/corrections/*.json in key order (later wins).
+    Returns the storage keys that were used, so the caller deletes only what it has read."""
+    keys = ["review/corrections.json"] + sorted(key for key, _ in remote.ls("review/corrections/") if key.endswith(".json"))
     path = DATA / "corrections.json"
     current = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    for field, value in incoming.items():
-        if isinstance(value, dict):
-            current.setdefault(field, {}).update(value)
-        elif isinstance(value, list):
-            current[field] = list(dict.fromkeys(current.get(field, []) + value))
-        else:
-            current[field] = value
-    path.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
-    return True
+    used = []
+    for key in keys:
+        payload = remote.get(key)
+        if payload is None:
+            continue
+        used.append(key)
+        try:
+            incoming = json.loads(payload.decode("utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(incoming, dict):
+            continue
+        students = incoming.pop("students", [])
+        for student in students if isinstance(students, list) else []:
+            if not isinstance(student, dict):
+                continue
+            try:
+                people_store.add_person(DATA, student.get("reg_no"), student.get("name", ""), student.get("batch"))
+            except ValueError:
+                continue
+        _add_new_staff(incoming)
+        for field, value in incoming.items():
+            if isinstance(value, dict):
+                current.setdefault(field, {}).update(value)
+            elif isinstance(value, list):
+                current[field] = list(dict.fromkeys(current.get(field, []) + value))
+            else:
+                current[field] = value
+    if used:
+        path.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
+    return used
 
 
 def _apply_reviews(remote, catalog, statuses):
@@ -150,7 +170,7 @@ def _apply_reviews(remote, catalog, statuses):
     kept = []
     deleted_images = []
     deleted_reviews = []
-    marker_keys = {key for key, _ in remote.ls("review/")}
+    marker_keys = {key for key, _ in remote.ls("review/") if not key.startswith("review/corrections")}
     batch_keys = sorted(key for key in marker_keys if key.startswith("review/batches/"))
     batch_actions = {}
     batch_upload_actions = {}
@@ -570,8 +590,7 @@ def scan(args, remote=None):
                 file.write(f"publish={'true' if publish else 'false'}\n")
         completed = [key for key in recorded if any(row.get("key") == key for rows in statuses.values() for row in rows)]
         to_delete = deleted_images + deleted_reviews + completed
-        if corrections_merged:
-            to_delete.append("review/corrections.json")
+        to_delete.extend(corrections_merged)
         remote.delete(to_delete)
         _safe_print(f"scan complete: new={counts['new']} duplicates={counts['duplicates']} faces={counts['faces']} published={counts['published']}")
         return 0
