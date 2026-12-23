@@ -1,0 +1,197 @@
+/* Uno and pen fighting boards. */
+.uno-board,
+.pen-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  color: var(--text);
+}
+.uno-status,
+.pen-status {
+  margin: 0;
+  font-weight: 600;
+}
+.uno-players,
+.pen-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.uno-player {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.uno-player.uno-current {
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+}
+.uno-name {
+  font-weight: 600;
+}
+.uno-count {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.uno-table {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.uno-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.uno-current-colour {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.uno-swatch {
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--control);
+  border-radius: 50%;
+}
+.uno-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 60px;
+  height: 88px;
+  padding: 4px;
+  border: 2px solid var(--control);
+  border-radius: var(--radius-card);
+  font: inherit;
+}
+.uno-value {
+  font-size: 18px;
+  font-weight: 700;
+}
+.uno-word {
+  font-size: 13px;
+}
+.uno-value,
+.uno-colour-name {
+  overflow-wrap: anywhere;
+}
+.uno-colour-name {
+  font-size: var(--fs-small);
+}
+/* Card colours are the same in both themes; each pairs with readable ink. */
+.uno-r { background: #b3261e; color: #fff; }
+.uno-g { background: #1e6b3a; color: #fff; }
+.uno-b { background: #1a5fb4; color: #fff; }
+.uno-y { background: #f2c200; color: #1c1600; }
+.uno-w { background: #2b2b30; color: #fff; }
+.uno-hand {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+button.uno-card {
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease);
+}
+button.uno-card:not([aria-disabled="true"]) {
+  border-color: var(--text);
+  transform: translateY(-6px);
+}
+button.uno-card[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+button.uno-card:focus-visible,
+.uno-pick:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.uno-chooser,
+.uno-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.uno-chooser[hidden],
+.pen-controls[hidden] {
+  display: none;
+}
+.uno-pick {
+  min-width: 72px;
+  min-height: var(--hit);
+  border: 2px solid var(--control);
+  border-radius: var(--radius-control);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.uno-button,
+.pen-button {
+  min-height: var(--hit);
+}
+.pen-player {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.pen-swatch {
+  width: 20px;
+  height: 6px;
+  border-radius: 3px;
+}
+.pen-player-1 .pen-swatch { background: var(--accent); }
+.pen-player-2 .pen-swatch { background: var(--c3); }
+.pen-table {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  aspect-ratio: 100 / 60;
+  border: 2px solid var(--control);
+  border-radius: var(--radius-card);
+}
+.pen-table.pen-aiming {
+  touch-action: none;
+  cursor: crosshair;
+}
+.pen-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+}
+.pen-help {
+  margin: 0;
+  color: var(--muted);
+}
+.pen-slider {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+}
+.pen-slider input {
+  width: 100%;
+  min-height: var(--hit);
+  accent-color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  button.uno-card {
+    transition: none;
+  }
+}

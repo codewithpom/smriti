@@ -19,6 +19,10 @@ jobs:
           node-version: 24 # --test-isolation needs Node 23.6+
       - run: node --test --test-isolation=none tests/*.test.mjs
         working-directory: gallery/functions
+      - run: npm ci
+        working-directory: gallery/live
+      - run: npm test
+        working-directory: gallery/live
 
   python:
     name: Pipeline and demo checks

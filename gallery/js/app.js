@@ -12,11 +12,17 @@ import * as places from './views/places.js';
 import * as review from './views/review.js';
 import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
+import { hub, playerName } from './live.js';
 
 const SITE = 'RKMV Gallery';
 const views = { discover, gallery, people, person, friends, places, review };
 // Loaded on first visit, so the public pages do not download the admin and upload code.
-const lazyViews = { admin: () => import('./views/admin.js'), upload: () => import('./views/upload.js') };
+const lazyViews = {
+  admin: () => import('./views/admin.js'),
+  upload: () => import('./views/upload.js'),
+  chat: () => import('./views/chat.js'),
+  games: () => import('./views/games.js'),
+};
 const navFor = { person: 'people' };
 const REVIEW = location.hostname === '127.0.0.1' || DEMO; // local review server and the public demo: no sign-in gate
 const view = document.getElementById('view');
@@ -51,6 +57,10 @@ function setNav(name) {
   document.querySelectorAll('[data-route]').forEach((a) => {
     if (a.dataset.route === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  // The phone menu scrolls sideways; keep the current page's link on screen.
+  const nav = document.getElementById('nav');
+  const link = nav?.querySelector('[aria-current="page"]');
+  if (link && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
 }
 
 function mountView(name, mod = views[name]) {
@@ -148,6 +158,66 @@ function setRoles(acc) {
   document.querySelectorAll('[data-role="admin"]').forEach((e) => { e.hidden = !acc.admin; });
   document.querySelectorAll('[data-sign-out]').forEach((e) => { e.hidden = acc.state === 'signed-out' || DEMO; });
   if (DEMO) document.querySelectorAll('[data-route="upload"]').forEach((e) => { e.hidden = true; }); // uploads need an account
+  if (REVIEW) document.querySelectorAll('[data-route="chat"], [data-route="games"]').forEach((e) => { e.hidden = true; });
+}
+
+// ---- live service: one hub socket, opened once the first screen is up and the browser is idle
+let liveWanted = false;
+let liveUid;
+function startLive() {
+  if (REVIEW || liveWanted) return;
+  liveWanted = true;
+  const connect = () => { if (liveWanted) hub.connect(); };
+  if (window.requestIdleCallback) window.requestIdleCallback(connect, { timeout: 4000 });
+  else setTimeout(connect, 1500);
+}
+function stopLive() {
+  liveWanted = false;
+  hub.disconnect();
+  closeToast();
+}
+
+function showPill(name, n) {
+  document.querySelectorAll(`[data-${name}]`).forEach((pill) => {
+    pill.hidden = n === 0;
+    pill.querySelector(`[data-${name}-n]`).textContent = n;
+  });
+}
+
+function showLive() {
+  // Without the live service the two pages have nothing to show, so their links go away.
+  const off = hub.state.status === 'unavailable';
+  if (off || hub.state.me) document.querySelectorAll('[data-route="chat"], [data-route="games"]').forEach((link) => { link.hidden = off; });
+  showPill('unread', hub.unread());
+  showPill('invites', hub.state.invites.length);
+  const me = hub.state.status === 'unavailable' ? null : hub.state.me;
+  document.querySelectorAll('[data-coins]').forEach((badge) => {
+    badge.hidden = !me;
+    badge.textContent = me ? `${me.coins ?? 0} coins` : '';
+  });
+}
+
+let toast = null;
+function closeToast() {
+  toast?.remove();
+  toast = null;
+}
+function showInvite({ table }) {
+  const hash = `#/games/${encodeURIComponent(table.id)}`;
+  if (location.hash === hash) return;
+  closeToast();
+  const who = table.from ? playerName(table.from) : 'Someone';
+  toast = el('div', { class: 'toast', role: 'status' },
+    el('span', { text: `${who} invited you to a game.` }),
+    el('a', { class: 'btn btn-primary', href: hash, onclick: closeToast }, 'Join'),
+    el('button', { type: 'button', class: 'btn btn-quiet', onclick: closeToast }, 'Dismiss'));
+  document.body.append(toast);
+}
+
+function initLive() {
+  if (REVIEW) hub.disable();
+  for (const type of ['status', 'hello', 'chat', 'chat.del', 'coins', 'tables', 'invite', 'invite.clear', 'unread']) hub.on(type, showLive);
+  hub.on('invite', showInvite);
 }
 
 function showGate(acc) {
@@ -193,7 +263,7 @@ async function route() {
   const acc = await checkAccess();
   setRoles(acc);
   document.body.classList.toggle('is-landing', acc.state === 'signed-out'); // landing hides the nav: nothing to open yet
-  if (acc.state !== 'ok') { showGate(acc); return; }
+  if (acc.state !== 'ok') { stopLive(); showGate(acc); return; }
   try { await load(); } catch (e) { showError(e); return; }
   const { parts, query } = parse();
   Object.assign(ctx, { parts, query });
@@ -206,6 +276,7 @@ async function route() {
     if (!current) { mountView('discover'); current.hash = '#/'; }
     else if (!lightbox.isOpen()) fromBase = true;
     lightbox.open(parts[1], ctx);
+    startLive();
     return;
   }
   const wasOpen = lightbox.isOpen();
@@ -228,6 +299,7 @@ async function route() {
   let mod;
   try { mod = views[key] || await lazyViews[key](); } catch (e) { showError(e); return; }
   mountView(key, mod);
+  startLive();
 }
 
 // ---- open-question count
@@ -273,11 +345,17 @@ function init() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.dispatchEvent(new Event('themechange')));
   applyTheme(theme);
   onChange(showCount);
+  initLive();
   window.addEventListener('hashchange', route);
   if (DEMO) document.body.prepend(el('p', { class: 'muted small', role: 'note', style: { margin: '0', padding: '.5rem 1rem', textAlign: 'center', background: 'var(--surface-2, #eee)' } }, 'Demo with fabricated data. Faces are AI-generated (SFHQ, CC0) and nobody is real. Answers are not saved. ',
     el('a', { href: 'https://github.com/codewithpom/smriti', rel: 'noopener' }, 'Source code')));
   if (REVIEW) { route().then(showCount); return; }
   // Fires once on load and again on every sign-in or sign-out.
-  onUser(() => { access = null; route().then(showCount); });
+  onUser((user) => {
+    if (user?.uid !== liveUid) stopLive(); // the socket belongs to one account
+    liveUid = user?.uid;
+    access = null;
+    route().then(showCount);
+  });
 }
 init();

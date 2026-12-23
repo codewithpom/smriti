@@ -266,6 +266,21 @@ class ScanTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             ci_scan.pages_config({**env, "STORAGE_BACKEND": "kv", "CF_KV_NAMESPACE_ID": 'x"\n[evil]'})
 
+    def test_pages_config_binds_live_worker_only_when_set(self):
+        env = {"PAGES_PROJECT": "site", "FIREBASE_PROJECT_ID": "proj", "GITHUB_REPOSITORY": "owner/repo",
+               "STORAGE_BACKEND": "kv", "CF_KV_NAMESPACE_ID": "ns1"}
+        plain = ci_scan.pages_config(env)
+        self.assertNotIn("durable_objects", plain)
+        self.assertEqual(ci_scan.pages_config({**env, "LIVE_WORKER": ""}), plain)
+        live = ci_scan.pages_config({**env, "LIVE_WORKER": "smriti-live"})
+        self.assertTrue(live.startswith(plain))
+        self.assertEqual(live.count("[[durable_objects.bindings]]"), 2)
+        for line in ('name = "HUB"', 'class_name = "Hub"', 'name = "TABLE"', 'class_name = "Table"',
+                     'script_name = "smriti-live"'):
+            self.assertIn(line, live)
+        with self.assertRaises(SystemExit):
+            ci_scan.pages_config({**env, "LIVE_WORKER": 'x"\n[evil]'})
+
     def test_scheduled_run_without_storage_settings_exits_cleanly(self):
         with patch.dict(os.environ, {"STORAGE_BACKEND": "", "GITHUB_EVENT_NAME": "schedule"}):
             self.assertEqual(ci_scan.main([]), 0)

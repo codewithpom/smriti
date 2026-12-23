@@ -1,0 +1,477 @@
+// The one shared object: chat, coins, the lobby, invites and the leaderboard. Contract: ../CONTRACT.md
+import { GAMES } from './games/index.js';
+
+const REWARD = { review: 5, upload: 20, win: 25, draw: 10 };
+// Paid awards per person, kind and UTC day.
+const CAP = { review: 100, upload: 50, win: 10, draw: 10 };
+const HISTORY = 50;
+const KEPT = 500;
+const RATE_COUNT = 5;
+const RATE_MS = 10000;
+const STALE_MS = 60 * 60 * 1000;
+// Turn timers end every game long before this; it only clears entries whose table could not report back.
+const STUCK_MS = 24 * 60 * 60 * 1000;
+const MAX_TEXT = 500;
+const MAX_MESSAGE = 4096;
+const MAX_KEYS = 100;
+const MAX_INVITES = 50;
+const MAX_MUTE_MINUTES = 60 * 24 * 365;
+const TABLE_ID = /^[a-z0-9]{10}$/;
+const UID = /^[A-Za-z0-9_-]{1,128}$/;
+const PID = /^S\d{1,20}$/;
+const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+const SCHEMA = [
+  'CREATE TABLE IF NOT EXISTS players (uid TEXT PRIMARY KEY, pid TEXT NOT NULL, label TEXT NOT NULL, coins INTEGER NOT NULL DEFAULT 0)',
+  'CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL, pid TEXT NOT NULL, label TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS reports (msg_id INTEGER NOT NULL, uid TEXT NOT NULL, PRIMARY KEY (msg_id, uid))',
+  'CREATE TABLE IF NOT EXISTS mutes (uid TEXT PRIMARY KEY, until INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS paid (uid TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (uid, key))',
+  'CREATE TABLE IF NOT EXISTS daily (uid TEXT NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (uid, kind))',
+  'CREATE TABLE IF NOT EXISTS stats (uid TEXT NOT NULL, game TEXT NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL, draws INTEGER NOT NULL, PRIMARY KEY (uid, game))',
+  'CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY)',
+  'CREATE TABLE IF NOT EXISTS lobby (id TEXT PRIMARY KEY, data TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS invites (table_id TEXT NOT NULL, pid TEXT NOT NULL, sender TEXT NOT NULL, cleared INTEGER NOT NULL, PRIMARY KEY (table_id, pid))',
+];
+
+// Returns the message object, or null for anything that is not a small JSON object with a string `t`.
+export function readMessage(message) {
+  if (typeof message !== 'string' || message.length > MAX_MESSAGE) return null;
+  try {
+    const value = JSON.parse(message);
+    if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.t !== 'string') return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+export function send(ws, value) {
+  try {
+    ws.send(JSON.stringify(value));
+  } catch {
+    // The socket is closing; it gets a fresh copy when it reconnects.
+  }
+}
+
+// Identity headers are set by the Pages Function after the login check.
+export function identity(request) {
+  const uid = request.headers.get('x-uid') ?? '';
+  if (!UID.test(uid)) return null;
+  const pid = request.headers.get('x-pid') ?? '';
+  return {
+    uid,
+    pid,
+    label: pid ? '' : (request.headers.get('x-label') ?? '').slice(0, 64),
+    admin: request.headers.get('x-admin') === '1',
+  };
+}
+
+export function isUpgrade(request) {
+  return request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+}
+
+export function upgradeResponse(client) {
+  return new Response(null, { status: 101, webSocket: client, headers: { 'sec-websocket-protocol': 'smriti' } });
+}
+
+export function autoPong(ctx) {
+  if (typeof WebSocketRequestResponsePair === 'undefined' || typeof ctx.setWebSocketAutoResponse !== 'function') return;
+  ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+}
+
+const asPlayer = ({ uid, pid, label }) => ({ uid, pid, label });
+const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+
+function newTableId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (byte) => ID_CHARS[byte % ID_CHARS.length]).join('');
+}
+
+export class Hub {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    for (const statement of SCHEMA) this.sql(statement);
+    autoPong(ctx);
+  }
+
+  sql(query, ...bindings) {
+    return this.ctx.storage.sql.exec(query, ...bindings).toArray();
+  }
+
+  upgrade(client) {
+    return upgradeResponse(client);
+  }
+
+  async fetch(request) {
+    if (isUpgrade(request)) return this.connect(request);
+    if (request.method !== 'POST') return reply({ ok: false, error: 'not_found' }, 404);
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return reply({ ok: false, error: 'bad_message' }, 400);
+    }
+    const { pathname } = new URL(request.url);
+    if (pathname === '/award') return this.awardRequest(body);
+    if (pathname === '/table-update') return this.tableUpdate(body);
+    if (pathname === '/result') return this.result(body);
+    return reply({ ok: false, error: 'not_found' }, 404);
+  }
+
+  connect(request) {
+    const user = identity(request);
+    if (!user) return reply({ ok: false, error: 'unauthorized' }, 401);
+    this.remember(user);
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, [user.uid]);
+    server.serializeAttachment(user);
+    send(server, this.hello(user));
+    return this.upgrade(client);
+  }
+
+  // Keeps the name fields used by the leaderboard. Writes only when something changed.
+  remember({ uid, pid, label }) {
+    const [row] = this.sql('SELECT pid, label FROM players WHERE uid = ?', uid);
+    if (row && row.pid === pid && row.label === label) return;
+    this.sql('INSERT INTO players (uid, pid, label) VALUES (?, ?, ?) ON CONFLICT (uid) DO UPDATE SET pid = excluded.pid, label = excluded.label', uid, pid, label);
+  }
+
+  coins(uid) {
+    return this.sql('SELECT coins FROM players WHERE uid = ?', uid)[0]?.coins ?? 0;
+  }
+
+  hello(user) {
+    const chat = this.sql('SELECT id, uid, pid, label, text, at FROM messages ORDER BY id DESC LIMIT ?', HISTORY).reverse();
+    const tables = this.lobby();
+    const invited = this.invited();
+    const invites = [];
+    if (user.pid) {
+      for (const row of this.sql('SELECT table_id, sender FROM invites WHERE pid = ? AND cleared = 0', user.pid)) {
+        const table = tables.find((entry) => entry.id === row.table_id);
+        if (table) invites.push({ ...table, from: JSON.parse(row.sender) });
+      }
+    }
+    const hello = {
+      t: 'hello',
+      me: { ...user, coins: this.coins(user.uid) },
+      chat,
+      tables: this.visible(tables, user, invited),
+      invites,
+    };
+    if (user.admin) hello.reports = this.reports();
+    return hello;
+  }
+
+  // Lobby entries, after dropping waiting tables older than one hour.
+  lobby() {
+    const now = Date.now();
+    const entries = [];
+    for (const row of this.sql('SELECT data FROM lobby')) {
+      const entry = JSON.parse(row.data);
+      if (now - entry.at > (entry.status === 'waiting' ? STALE_MS : STUCK_MS)) this.forget(entry.id);
+      else entries.push(entry);
+    }
+    return entries.sort((a, b) => a.at - b.at);
+  }
+
+  forget(id) {
+    this.sql('DELETE FROM lobby WHERE id = ?', id);
+    this.sql('DELETE FROM invites WHERE table_id = ?', id);
+  }
+
+  invited() {
+    return new Set(this.sql('SELECT table_id, pid FROM invites').map((row) => `${row.table_id}:${row.pid}`));
+  }
+
+  // A waiting table that everyone left is kept, so it comes back if someone sits, but it is not listed.
+  visible(entries, user, invited) {
+    return entries.filter((entry) => {
+      if (entry.status === 'waiting' && !entry.players.length) return false;
+      if (!entry.private) return true;
+      return entry.host.uid === user.uid
+        || entry.players.some((player) => player.uid === user.uid)
+        || Boolean(user.pid && invited.has(`${entry.id}:${user.pid}`));
+    });
+  }
+
+  broadcast(value, keep = () => true) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const user = ws.deserializeAttachment();
+      if (user && keep(user)) send(ws, value);
+    }
+  }
+
+  broadcastTables() {
+    const entries = this.lobby();
+    const invited = this.invited();
+    for (const ws of this.ctx.getWebSockets()) {
+      const user = ws.deserializeAttachment();
+      if (user) send(ws, { t: 'tables', tables: this.visible(entries, user, invited) });
+    }
+  }
+
+  async webSocketMessage(ws, message) {
+    const user = ws.deserializeAttachment();
+    if (!user) return;
+    const input = readMessage(message);
+    if (!input) {
+      send(ws, { t: 'error', code: 'bad_message', re: null });
+      return;
+    }
+    try {
+      const code = await this.handle(ws, user, input);
+      if (code) send(ws, { t: 'error', code, re: input.t.slice(0, 32) });
+    } catch {
+      send(ws, { t: 'error', code: 'bad_message', re: input.t.slice(0, 32) });
+    }
+  }
+
+  // Returns an error code, or nothing when the message was accepted.
+  handle(ws, user, input) {
+    switch (input.t) {
+      case 'chat': return this.chat(user, input);
+      case 'chat.report': return this.report(user, input);
+      case 'chat.del': return this.remove(user, input);
+      case 'mute': return this.mute(user, input);
+      case 'table.new': return this.newTable(ws, user, input);
+      case 'invite': return this.invite(user, input);
+      case 'invite.clear': return this.clearInvite(user, input);
+      case 'board': return this.board(ws, input);
+      case 'coins.board': return this.coinsBoard(ws);
+      default: return 'bad_message';
+    }
+  }
+
+  webSocketClose(ws) {
+    try {
+      ws.close(1000);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  webSocketError(ws) {
+    this.webSocketClose(ws);
+  }
+
+  chat(user, input) {
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!text || text.length > MAX_TEXT) return 'bad_message';
+    const now = Date.now();
+    const [mute] = this.sql('SELECT until FROM mutes WHERE uid = ?', user.uid);
+    if (mute && mute.until > now) return 'muted';
+    // Only the newest ids are read, so the cost does not grow with the history.
+    const [recent] = this.sql('SELECT COUNT(*) AS n FROM messages WHERE id > (SELECT COALESCE(MAX(id), 0) - 200 FROM messages) AND uid = ? AND at > ?', user.uid, now - RATE_MS);
+    if (recent.n >= RATE_COUNT) return 'rate_limited';
+    const msg = { uid: user.uid, pid: user.pid, label: user.label, text, at: now };
+    const [row] = this.sql('INSERT INTO messages (uid, pid, label, text, at) VALUES (?, ?, ?, ?, ?) RETURNING id', msg.uid, msg.pid, msg.label, msg.text, msg.at);
+    if (row.id > KEPT) {
+      this.sql('DELETE FROM messages WHERE id <= ?', row.id - KEPT);
+      this.sql('DELETE FROM reports WHERE msg_id <= ?', row.id - KEPT);
+    }
+    this.broadcast({ t: 'chat', msg: { id: row.id, ...msg } });
+  }
+
+  reports() {
+    return this.sql('SELECT m.id, m.uid, m.pid, m.label, m.text, m.at, COUNT(*) AS count FROM reports r JOIN messages m ON m.id = r.msg_id GROUP BY m.id ORDER BY m.id DESC LIMIT 100');
+  }
+
+  sendReports() {
+    this.broadcast({ t: 'reports', rows: this.reports() }, (user) => user.admin);
+  }
+
+  report(user, input) {
+    const { id } = input;
+    if (!Number.isInteger(id) || !this.sql('SELECT id FROM messages WHERE id = ?', id).length) return 'bad_message';
+    const { uid } = user;
+    if (this.sql('SELECT uid FROM reports WHERE msg_id = ? AND uid = ?', id, uid).length) return;
+    this.sql('INSERT INTO reports (msg_id, uid) VALUES (?, ?)', id, uid);
+    this.sendReports();
+  }
+
+  remove(user, input) {
+    if (!user.admin) return 'not_admin';
+    const { id } = input;
+    if (!Number.isInteger(id) || !this.sql('SELECT id FROM messages WHERE id = ?', id).length) return 'bad_message';
+    this.sql('DELETE FROM messages WHERE id = ?', id);
+    this.sql('DELETE FROM reports WHERE msg_id = ?', id);
+    this.broadcast({ t: 'chat.del', id });
+    this.sendReports();
+  }
+
+  mute(user, input) {
+    if (!user.admin) return 'not_admin';
+    const { uid, minutes } = input;
+    if (typeof uid !== 'string' || !UID.test(uid)) return 'bad_message';
+    if (!Number.isFinite(minutes) || minutes < 0 || minutes > MAX_MUTE_MINUTES) return 'bad_message';
+    if (minutes === 0) {
+      if (this.sql('SELECT uid FROM mutes WHERE uid = ?', uid).length) this.sql('DELETE FROM mutes WHERE uid = ?', uid);
+      return;
+    }
+    const until = Date.now() + Math.round(minutes * 60000);
+    this.sql('INSERT INTO mutes (uid, until) VALUES (?, ?) ON CONFLICT (uid) DO UPDATE SET until = excluded.until', uid, until);
+  }
+
+  table(id) {
+    return this.env.TABLE.get(this.env.TABLE.idFromName(id));
+  }
+
+  async newTable(ws, user, input) {
+    const { game, seats } = input;
+    if (typeof game !== 'string' || !Object.hasOwn(GAMES, game)) return 'bad_message';
+    if (!Number.isInteger(seats) || seats < GAMES[game].min || seats > GAMES[game].max) return 'bad_message';
+    if (typeof input.private !== 'boolean') return 'bad_message';
+    const open = this.lobby().some((entry) => entry.status === 'waiting' && entry.host.uid === user.uid && entry.players.length);
+    if (open) return 'table_limit';
+    const id = newTableId();
+    const host = asPlayer(user);
+    const entry = { id, game, seats, private: input.private, host, players: [host], status: 'waiting', at: Date.now() };
+    // Listed before the first await, so a second request cannot slip past the limit.
+    this.sql('INSERT INTO lobby (id, data) VALUES (?, ?)', id, JSON.stringify(entry));
+    let created = false;
+    try {
+      const response = await this.table(id).fetch('https://live/init', {
+        method: 'POST',
+        body: JSON.stringify({ id, game, seats, private: input.private, host }),
+      });
+      created = response.ok;
+    } catch {
+      created = false;
+    }
+    if (!created) {
+      this.forget(id);
+      return 'bad_message';
+    }
+    this.broadcastTables();
+    send(ws, { t: 'table.new', id });
+  }
+
+  async invite(user, input) {
+    const { table: id, pid } = input;
+    if (typeof id !== 'string' || !TABLE_ID.test(id) || typeof pid !== 'string' || !PID.test(pid) || pid === user.pid) return 'bad_message';
+    const entry = this.lobby().find((item) => item.id === id);
+    if (!entry) return 'bad_message';
+    if (entry.host.uid !== user.uid && !entry.players.some((player) => player.uid === user.uid)) return 'not_seated';
+    const [existing] = this.sql('SELECT cleared FROM invites WHERE table_id = ? AND pid = ?', id, pid);
+    const from = asPlayer(user);
+    if (!existing) {
+      const [count] = this.sql('SELECT COUNT(*) AS n FROM invites WHERE table_id = ?', id);
+      if (count.n >= MAX_INVITES) return 'full';
+      this.sql('INSERT INTO invites (table_id, pid, sender, cleared) VALUES (?, ?, ?, 0)', id, pid, JSON.stringify(from));
+      await this.table(id).fetch('https://live/invite', { method: 'POST', body: JSON.stringify({ pid }) });
+    } else if (existing.cleared) {
+      this.sql('UPDATE invites SET cleared = 0, sender = ? WHERE table_id = ? AND pid = ?', JSON.stringify(from), id, pid);
+    }
+    // A private table appears in the guest's list as soon as they are invited.
+    this.broadcastTables();
+    this.broadcast({ t: 'invite', table: { ...entry, from } }, (other) => other.pid === pid);
+  }
+
+  clearInvite(user, input) {
+    const { table: id } = input;
+    if (typeof id !== 'string' || !TABLE_ID.test(id) || !user.pid) return 'bad_message';
+    if (!this.sql('SELECT pid FROM invites WHERE table_id = ? AND pid = ? AND cleared = 0', id, user.pid).length) return;
+    this.sql('UPDATE invites SET cleared = 1 WHERE table_id = ? AND pid = ?', id, user.pid);
+  }
+
+  board(ws, input) {
+    const { game } = input;
+    if (game !== null && !(typeof game === 'string' && Object.hasOwn(GAMES, game))) return 'bad_message';
+    const rows = this.sql(
+      `SELECT s.uid AS uid, COALESCE(p.pid, '') AS pid, COALESCE(p.label, '') AS label,
+        SUM(s.wins) AS wins, SUM(s.losses) AS losses, SUM(s.draws) AS draws, COALESCE(p.coins, 0) AS coins
+      FROM stats s LEFT JOIN players p ON p.uid = s.uid
+      WHERE ? IS NULL OR s.game = ?
+      GROUP BY s.uid ORDER BY wins DESC, coins DESC, s.uid LIMIT 50`,
+      game,
+      game,
+    );
+    send(ws, { t: 'board', game, rows });
+  }
+
+  coinsBoard(ws) {
+    const rows = this.sql(
+      `SELECT p.uid AS uid, p.pid AS pid, p.label AS label, COALESCE(SUM(s.wins), 0) AS wins,
+        COALESCE(SUM(s.losses), 0) AS losses, COALESCE(SUM(s.draws), 0) AS draws, p.coins AS coins
+      FROM players p LEFT JOIN stats s ON s.uid = p.uid
+      WHERE p.coins > 0
+      GROUP BY p.uid ORDER BY p.coins DESC, p.uid LIMIT 50`,
+    );
+    send(ws, { t: 'board', game: 'coins', rows });
+  }
+
+  // Pays once per (uid, key). A refusal writes nothing, so a capped item can be paid on a later day.
+  pay(uid, key, kind) {
+    if (this.sql('SELECT key FROM paid WHERE uid = ? AND key = ?', uid, key).length) return 0;
+    const day = new Date(Date.now()).toISOString().slice(0, 10);
+    const [count] = this.sql('SELECT n FROM daily WHERE uid = ? AND kind = ? AND day = ?', uid, kind, day);
+    const used = count?.n ?? 0;
+    if (used >= CAP[kind]) return 0;
+    this.sql('INSERT INTO paid (uid, key) VALUES (?, ?)', uid, key);
+    this.sql('INSERT INTO daily (uid, kind, day, n) VALUES (?, ?, ?, ?) ON CONFLICT (uid, kind) DO UPDATE SET day = excluded.day, n = excluded.n', uid, kind, day, used + 1);
+    this.sql("INSERT INTO players (uid, pid, label, coins) VALUES (?, '', '', ?) ON CONFLICT (uid) DO UPDATE SET coins = coins + excluded.coins", uid, REWARD[kind]);
+    return REWARD[kind];
+  }
+
+  sendCoins(uid) {
+    this.broadcast({ t: 'coins', coins: this.coins(uid) }, (user) => user.uid === uid);
+  }
+
+  awardRequest(body) {
+    const { uid, kind } = body ?? {};
+    const keys = Array.isArray(body?.keys) ? body.keys : [body?.key];
+    const validKey = (key) => typeof key === 'string' && key.length > 0 && key.length <= 200;
+    if (typeof uid !== 'string' || !UID.test(uid) || !Object.hasOwn(REWARD, kind) || keys.length > MAX_KEYS || !keys.every(validKey)) {
+      return reply({ ok: false, error: 'bad_message', paid: 0 }, 400);
+    }
+    let paid = 0;
+    for (const key of keys) paid += this.pay(uid, key, kind);
+    if (paid) this.sendCoins(uid);
+    return reply({ ok: true, paid, coins: this.coins(uid) });
+  }
+
+  tableUpdate(body) {
+    const { id, status, players } = body ?? {};
+    if (typeof id !== 'string' || !TABLE_ID.test(id) || !['waiting', 'playing', 'finished'].includes(status)) {
+      return reply({ ok: false, error: 'bad_message' }, 400);
+    }
+    const [row] = this.sql('SELECT data FROM lobby WHERE id = ?', id);
+    if (!row) return reply({ ok: true });
+    if (status === 'finished') {
+      this.forget(id);
+    } else {
+      if (!Array.isArray(players)) return reply({ ok: false, error: 'bad_message' }, 400);
+      const entry = { ...JSON.parse(row.data), status, players: players.map(asPlayer) };
+      this.sql('UPDATE lobby SET data = ? WHERE id = ?', JSON.stringify(entry), id);
+    }
+    this.broadcastTables();
+    return reply({ ok: true });
+  }
+
+  result(body) {
+    const { id, game, players, winners, draw, ranked } = body ?? {};
+    if (typeof id !== 'string' || !TABLE_ID.test(id) || !Object.hasOwn(GAMES, game) || !Array.isArray(players) || !Array.isArray(winners)) {
+      return reply({ ok: false, error: 'bad_message' }, 400);
+    }
+    if (!ranked || this.sql('SELECT id FROM results WHERE id = ?', id).length) return reply({ ok: true });
+    this.sql('INSERT INTO results (id) VALUES (?)', id);
+    for (const player of players) {
+      const { uid } = player ?? {};
+      if (typeof uid !== 'string' || !UID.test(uid)) continue;
+      const won = !draw && winners.includes(uid);
+      this.remember({ uid, pid: String(player.pid ?? ''), label: String(player.label ?? '') });
+      this.sql(
+        'INSERT INTO stats (uid, game, wins, losses, draws) VALUES (?, ?, ?, ?, ?) ON CONFLICT (uid, game) DO UPDATE SET wins = wins + excluded.wins, losses = losses + excluded.losses, draws = draws + excluded.draws',
+        uid,
+        game,
+        won ? 1 : 0,
+        !draw && !won ? 1 : 0,
+        draw ? 1 : 0,
+      );
+      if ((won || draw) && this.pay(uid, `game:${id}`, draw ? 'draw' : 'win')) this.sendCoins(uid);
+    }
+    return reply({ ok: true });
+  }
+}
