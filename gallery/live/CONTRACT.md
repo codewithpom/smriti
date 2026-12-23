@@ -111,3 +111,31 @@ Table `{t:'react', r}` with `r` in `gg bro clutch duck rip fire lol sus`, from a
 - `js/games/toss.js` exports `mountToss(host, {send, nameOf, choices:[{id,label}]}) -> {update(msg), destroy()}`: shows the coin, heads/tails for the caller, the two choices for the winner, waiting text for the rest, a flip animation; hides itself (`hidden`) when `msg.view.phase` is `play` or `done`, after letting a just-finished flip end.
 - CSS: `css/arcade.css` (shared game look: `.games` scoped colour variables `--g-pink --g-sun --g-sky --g-lime --g-grape --g-ink --g-card`, buttons `.g-btn`, cards `.g-card`, fx), `css/arcade-lobby.css`, `css/game-cricket.css`, `css/game-chess.css`, `css/game-board.css` (ludo, uno, penfight). Light and dark, phone first, 44px targets, motion off under `prefers-reduced-motion`.
 - Routes: `#/games` lobby, `#/games/history`, `#/games/history/<id>`, `#/games/<tableId>`.
+
+# Online list, voice, move logs, photo info (overrides anything above that differs)
+
+## Online list (Hub)
+- `hello` adds `online: [pid]`: distinct non-empty pids with an open hub socket, the viewer's included.
+- `{t:'online', pids:[pid]}` is broadcast when that set changes (first socket of a pid opens, last one closes). No storage write.
+- Browser: `hub.state.online` is an array of pids; `hub.on('online', fn)`; cleared on disconnect.
+- Internal HTTP `POST /who {uid}` -> `{ok:true, pid, label}` from `players`; unknown uid -> both `''`. Bad uid -> 400.
+
+## Voice (Table)
+Peer-to-peer WebRTC audio; the Table only passes signalling. Anyone allowed at the table may join, at most 8. One voice socket per uid (a newer join replaces the older). Voice membership lives in the socket attachment (survives hibernation); no storage write.
+- Client -> server: `{t:'voice.join'}` · `{t:'voice.leave'}` · `{t:'voice.mute', muted:boolean}` · `{t:'voice.signal', to:uid, data:{description}|{candidate}}`
+- Server -> client: `{t:'voice', peers:[{uid,pid,label,muted}]}` to every socket on each change (join, leave, mute, close) and to a newly connected socket when someone is in voice · `{t:'voice.signal', from:uid, data}` to the target's voice socket only · `{t:'error', code:'voice_full'}`
+- `voice.signal` may be up to 32768 characters (SDP is large); every other message keeps the 4096 limit. Signals from or to someone not in voice are dropped silently.
+- The one who joins later sends the offers, to every peer already listed, so two sides never offer at once.
+- Browser `js/voice.js`: `createVoice({send, uid, onChange}) -> {join() (async), leave(), setMuted(bool), handle(msg), reconnected(), destroy(), get joined, get muted, get peers, get speaking (Set of uids, self included), get failed (Set of uids), get error (null|'mic'|'unsupported'|'full')}`. `send` sends a table message. `uid` is a function returning the own uid. STUN only: `stun:stun.cloudflare.com:3478`. The microphone is requested only inside `join()` and released in `leave()`/`destroy()`. No text or DOM besides hidden audio elements.
+
+## Move logs (`record`, stored by History)
+Engines keep `state.log` (tolerate a stored state without it), add every action including timeout ones, never expose it in `view`, and export `record(state) -> {summary, details}`.
+- ludo: summary `N rolls`; details `{kind:'ludo', log:[{s:seat, d:die, t:token|null, to:position|null, c:[captured seats]}]}`: one entry per roll, `t`/`to` filled when a token moves.
+- uno: summary `N turns`; details `{kind:'uno', log:[{s:seat, a:'play'|'draw'|'pass', card?:{c,v}, color?, n?:cards drawn}]}`: `draw` for any cards taken, forced ones (+2/+4) included. Only played cards are named.
+- penfight: summary `N flicks`; details `{kind:'penfight', log:[{s:seat, power, out:[seats]}]}`.
+- Keep at most the newest 2000 entries. Singular summary for 1 (`1 roll`).
+
+## Photo info (Pages Function `functions/api/photo/[id].js`, approved users)
+`id` = `p[0-9a-f]{8}`, looked up in `state/catalog.json`; missing or `pending` -> 404.
+- `GET /api/photo/<id>` -> `{ok:true, source:'upload'|'facebook'|'archive', uploader:{pid,label}|null, original:boolean}`. `facebook` = name starts `fb-`. `uploader` comes from Hub `/who` with the catalog's `uploader` uid. `original` = `originals/<file>` exists in storage. The uid is never returned.
+- `GET /api/photo/<id>?download=1` -> that file as an attachment, camera metadata (EXIF, XMP, GPS) removed, orientation kept. Never serves `originals/uploads/raw/`.

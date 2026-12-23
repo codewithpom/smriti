@@ -139,6 +139,9 @@
 .gp-lightbox .lb-panel section { margin-top: 32px; content-visibility: auto; contain-intrinsic-size: auto 100px; }
 .gp-lightbox .lb-panel section h2 { margin-bottom: 16px; }
 .gp-lightbox .lb-description, .gp-lightbox .lb-unknown { color: var(--muted); }
+.gp-lightbox .lb-origin .btn { margin-bottom: 16px; }
+.gp-lightbox .lb-origin .btn[hidden] { display: none; }
+.gp-lightbox .lb-origin p:empty { margin: 0; }
 .gp-lightbox .lb-people { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0 0 12px; list-style: none; }
 .gp-lightbox .lb-person {
   display: inline-flex;

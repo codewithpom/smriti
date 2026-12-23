@@ -1,5 +1,7 @@
 // Route-driven overlay (#/photo/<id>) rendered above whichever view is mounted underneath.
 import { el, label, imgUrl, cssUrl, avatar, postJSON, SAVE_FAIL, icon, ICON } from '../util.js';
+import { API, DEMO } from '../config.js';
+import { getToken } from '../auth.js';
 import { link } from '../filters.js';
 
 let root = null, ui = null, ctx = null, cur = null, order = [], pos = 0, ro = null, prevFocus = null;
@@ -63,6 +65,10 @@ function build() {
   ui.zoomReset = control('Reset zoom (0)', 'M2.5 8a5.5 5.5 0 1 0 1.8-4.1M2.5 2.5v3h3', () => resetView(true), { class: 'btn lb-control', hidden: true, 'aria-keyshortcuts': '0' });
   ui.bar = el('header', { class: 'lb-toolbar' }, ui.close, ui.title, ui.pos, ui.zoomOut, ui.zoomIn, ui.zoomReset, ui.facesBtn, ui.infoBtn);
   ui.date = el('p');
+  ui.by = el('p');
+  ui.download = el('button', { type: 'button', class: 'btn', onclick: downloadOriginal, hidden: true }, 'Download original');
+  ui.downloadStatus = el('p', { class: 'muted small', role: 'status' });
+  ui.origin = el('div', { class: 'lb-origin' }, ui.by, ui.download, ui.downloadStatus);
   ui.scene = el('p');
   ui.alt = el('p', { class: 'lb-description' });
   ui.people = el('ul', { class: 'plain lb-people' });
@@ -82,7 +88,7 @@ function build() {
   ui.panel = el('aside', { class: 'lb-panel', id: 'lb-info', 'aria-label': 'Photo information', 'aria-hidden': 'true', inert: true },
     el('div', { class: 'lb-head' }, el('h2', { text: 'Info' }),
       control('Close photo information', ICON.close, () => toggleInfo(false))),
-    ui.date, ui.scene, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
+    ui.date, ui.origin, ui.scene, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
   root = el('div', { class: 'lb gp-lightbox', role: 'dialog', 'aria-modal': 'true',
     'aria-label': 'Photo viewer', tabindex: '-1', onpointermove: activity, onpointerdown: activity,
     onfocusin: activity, onfocusout: activity }, ui.bar, ui.stage, ui.panel);
@@ -114,6 +120,7 @@ function toggleInfo(value = !infoOpen) {
   ui.panel.setAttribute('aria-hidden', String(!value));
   ui.infoBtn.setAttribute('aria-expanded', String(value));
   root.classList.toggle('lb-info-open', value);
+  if (value) loadOrigin();
   activity();
 }
 
@@ -411,6 +418,11 @@ function show(id) {
   ui.date.replaceChildren(p.date && date !== 'No date' ? el('a', { href: link({ date: [p.date] }), text: date }) : 'No date');
   ui.scene.replaceChildren(p.scene ? el('a', { href: link({ scene: [p.scene] }), text: label(p.scene) }) : '');
   ui.scene.hidden = !p.scene;
+  ui.originFor = null;
+  ui.by.hidden = ui.download.hidden = true;
+  ui.download.disabled = false;
+  ui.downloadStatus.textContent = '';
+  if (infoOpen) loadOrigin();
   ui.alt.textContent = p.alt || '';
   ui.alt.hidden = !p.alt;
   ui.facesBtn.setAttribute('aria-pressed', String(showFaces));
@@ -432,6 +444,64 @@ function show(id) {
   // Keep keyboard navigation in place unless its control became disabled or was replaced.
   if (!root.contains(document.activeElement) || document.activeElement.disabled) ui.title.focus({ preventScroll: true });
   activity();
+}
+
+// ---- who added the photo, and its original. Signed in only: like store.js, the review server and the demo send nothing.
+const signedIn = async () => (location.hostname === '127.0.0.1' || DEMO ? null : getToken());
+
+async function photoRequest(p, query = '') {
+  const token = await signedIn();
+  if (!token) return null;
+  const r = await fetch(`${API}/photo/${encodeURIComponent(p.id)}${query}`, {
+    cache: 'no-store', headers: { authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error(`photo: ${r.status}`);
+  return r;
+}
+
+// Asked for only while the info panel is open, once per shown photo.
+async function loadOrigin() {
+  const p = cur, mine = ui;
+  if (!p || mine.originFor === p) return;
+  mine.originFor = p;
+  const stale = () => ui !== mine || cur !== p || mine.originFor !== p;
+  try {
+    const r = await photoRequest(p);
+    const info = r && await r.json();
+    if (stale() || !info?.ok) return;
+    const person = info.uploader?.pid && ctx.store.peopleById.get(info.uploader.pid);
+    const name = person ? personName(person) : info.uploader?.label;
+    mine.by.textContent = info.source === 'facebook' ? 'From Facebook' : name ? `Uploaded by ${name}` : '';
+    mine.by.hidden = !mine.by.textContent;
+    mine.download.hidden = info.original !== true;
+  } catch {
+    if (!stale()) mine.originFor = null; // opening the panel again retries
+  }
+}
+
+async function downloadOriginal() {
+  const p = cur, mine = ui;
+  const stale = () => ui !== mine || cur !== p;
+  mine.download.disabled = true;
+  mine.downloadStatus.textContent = 'Getting the picture…';
+  try {
+    const r = await photoRequest(p, '?download=1');
+    if (!r) throw new Error('signed_out');
+    const blob = await r.blob();
+    if (stale()) return;
+    const ext = { 'image/png': 'png', 'image/webp': 'webp' }[blob.type] || 'jpg';
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(p.date || '')?.[0];
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: `rkmv-photo-${day ? day + '-' : ''}${p.id}.${ext}`, hidden: true });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    mine.downloadStatus.textContent = '';
+  } catch {
+    if (!stale()) mine.downloadStatus.textContent = 'The download did not work. Try again.';
+  }
+  if (!stale()) mine.download.disabled = false;
 }
 
 function step(d) {

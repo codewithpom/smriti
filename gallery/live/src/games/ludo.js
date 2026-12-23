@@ -7,9 +7,21 @@ const HOME = 56;
 const LAST_RING_STEP = 50;
 const SAFE_SQUARES = [0, 8, 13, 21, 26, 34, 39, 47];
 const TOKENS = 4;
+const LOG_LIMIT = 2000;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// One log entry per roll. Only the newest LOG_LIMIT entries are kept.
+function appendLog(state, entry) {
+  if (!Array.isArray(state.log)) {
+    state.log = [];
+  }
+  state.log.push(entry);
+  if (state.log.length > LOG_LIMIT) {
+    state.log.splice(0, state.log.length - LOG_LIMIT);
+  }
 }
 
 function startsFor(seats) {
@@ -74,12 +86,12 @@ function passTurn(state) {
   }
 }
 
-// Sends opponents' tokens on this ring square back to the yard. Returns true when one was sent home.
+// Sends opponents' tokens on this ring square back to the yard. Returns the seats that lost a token.
 function captureOn(state, seat, square) {
+  const seats = [];
   if (SAFE_SQUARES.includes(square)) {
-    return false;
+    return seats;
   }
-  let captured = false;
   for (const other of activeSeats(state)) {
     if (other === seat) {
       continue;
@@ -88,17 +100,20 @@ function captureOn(state, seat, square) {
       const position = state.tokens[other][token];
       if (position >= 0 && position <= LAST_RING_STEP && ringSquare(state, other, position) === square) {
         state.tokens[other][token] = -1;
-        captured = true;
+        if (!seats.includes(other)) {
+          seats.push(other);
+        }
       }
     }
   }
-  return captured;
+  return seats;
 }
 
 function doRoll(state, seat, rng) {
   const die = Math.floor(rng() * 6) + 1;
   state.die = die;
   state.sixes = die === 6 ? state.sixes + 1 : 0;
+  appendLog(state, { s: seat, d: die, t: null, to: null, c: [] });
 
   if (state.sixes === 3) {
     // Third six in a row: the turn ends right after the roll.
@@ -119,9 +134,17 @@ function doMove(state, seat, token) {
   const to = from === -1 ? 0 : from + die;
   state.tokens[seat][token] = to;
 
-  let captured = false;
+  let capturedSeats = [];
   if (to >= 0 && to <= LAST_RING_STEP) {
-    captured = captureOn(state, seat, ringSquare(state, seat, to));
+    capturedSeats = captureOn(state, seat, ringSquare(state, seat, to));
+  }
+  const captured = capturedSeats.length > 0;
+  // The move belongs to the roll logged just before it.
+  const rollEntry = state.log[state.log.length - 1];
+  if (rollEntry) {
+    rollEntry.t = token;
+    rollEntry.to = to;
+    rollEntry.c = [...capturedSeats];
   }
   const reachedHome = to === HOME;
   const events = [{ t: 'move', seat, token, from, to, captured, home: reachedHome }];
@@ -156,6 +179,7 @@ export function create(seats, rng) {
     sixes: 0,
     dropped: [],
     last: null,
+    log: [],
     over: null,
   };
 }
@@ -199,6 +223,9 @@ export function move(state, seat, input, rng) {
     throw new Error('illegal');
   }
   const next = structuredClone(state);
+  if (!Array.isArray(next.log)) {
+    next.log = [];
+  }
   let events;
 
   if (next.phase === 'roll') {
@@ -222,6 +249,18 @@ export function move(state, seat, input, rng) {
 
 export function result(state) {
   return state.over ? structuredClone(state.over) : null;
+}
+
+export function record(state) {
+  const log = Array.isArray(state.log) ? state.log : [];
+  const rolls = log.length;
+  return {
+    summary: `${rolls} ${rolls === 1 ? 'roll' : 'rolls'}`,
+    details: {
+      kind: 'ludo',
+      log: log.map((entry) => ({ s: entry.s, d: entry.d, t: entry.t, to: entry.to, c: [...entry.c] })),
+    },
+  };
 }
 
 // Timeout rolls for the seat, or moves its first legal token.
@@ -276,6 +315,7 @@ export default {
   legal,
   move,
   result,
+  record,
   timeout,
   drop,
 };

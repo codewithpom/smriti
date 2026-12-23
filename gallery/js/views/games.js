@@ -4,6 +4,7 @@ import { store } from '../store.js';
 import { el } from '../util.js';
 import { avatar, flyReaction, REACTIONS, sound, stamp, sticker } from '../games/fx.js';
 import * as history from './game-history.js';
+import { createVoice } from '../voice.js';
 import { art, face, gameName, META, muteButton, TEAM_NAMES } from './game-history.js';
 
 const LOAD = {
@@ -267,6 +268,9 @@ function mountTable(host, id) {
   let cooling = null;
   let invited = new Set();
   let controlsKey = '';
+  let voiceOpen = null; // null follows who is in voice; the header button overrides it
+  let lingerOver = false;
+  let voiceKey = '';
   let span = { deadline: null, total: 1 };
 
   const title = el('h1', { text: 'Game table' });
@@ -344,15 +348,76 @@ function mountTable(host, id) {
     },
   }, '🔗');
 
+  // Voice: the microphone button in the header opens a small bar; it also shows while anyone is talking.
+  const voiceBar = el('div', { class: 'lb-voice', role: 'group', 'aria-label': 'Voice', hidden: true });
+  const voiceToggle = el('button', {
+    type: 'button',
+    class: 'lb-icon',
+    'aria-label': 'Voice',
+    'aria-expanded': 'false',
+    onclick: () => {
+      voiceOpen = voiceBar.hidden;
+      renderVoice();
+    },
+  }, '🎙️');
+  const voice = createVoice({
+    send: (obj) => socket.send(obj),
+    uid: () => hub.state.me?.uid,
+    onChange: () => renderVoice(),
+  });
+
+  const voiceButton = (text, onclick, plain) => el('button', { type: 'button', class: plain ? 'lb-btn is-plain' : 'lb-btn', onclick }, text);
+
+  function voiceNote() {
+    if (voice.error === 'mic') return 'Allow the microphone to join voice.';
+    if (voice.error === 'unsupported') return 'This device cannot use voice.';
+    if (voice.error === 'full') return 'Voice is full.';
+    const lost = voice.peers.filter((peer) => voice.failed.has(peer.uid)).map((peer) => playerName(peer));
+    if (voice.joined && lost.length) return `Could not connect to ${lost.join(', ')}.`;
+    if (voice.joined && voice.peers.length < 2) return 'Only you so far.';
+    return '';
+  }
+
+  function renderVoice() {
+    if (gone) return;
+    const me = hub.state.me?.uid;
+    const show = voiceOpen ?? (voice.joined || voice.peers.length > 0);
+    voiceBar.hidden = !show;
+    voiceToggle.setAttribute('aria-expanded', String(show));
+    voiceToggle.classList.toggle('is-on', voice.joined);
+    const note = voiceNote();
+    // Rebuilt only when something other than who is talking changes, so a tap is never lost to a redraw.
+    const key = JSON.stringify([voice.joined, voice.muted, voice.peers.map((peer) => [peer.uid, peer.muted, playerName(peer)]), note]);
+    if (key !== voiceKey) {
+      voiceKey = key;
+      const actions = voice.joined
+        ? [voiceButton(voice.muted ? 'Unmute' : 'Mute', () => voice.setMuted(!voice.muted)),
+          voiceButton('Leave voice', () => {
+            voiceOpen = null;
+            voice.leave();
+            if (finished && lingerOver) closeTable();
+          }, true)]
+        : [voiceButton('Join voice', () => {
+          voiceOpen = true; // keeps a refusal message in sight
+          voice.join();
+        })];
+      const people = voice.peers.map((peer) => el('span', { class: 'lb-voice-peer', 'data-uid': peer.uid },
+        peer.uid === me ? 'You' : playerName(peer), peer.muted ? el('span', { role: 'img', 'aria-label': 'Muted', text: ' 🔇' }) : null));
+      voiceBar.replaceChildren(...actions, ...people, note ? el('span', { class: 'lb-small', role: 'status', text: note }) : '');
+    }
+    const talking = voice.speaking;
+    for (const chip of voiceBar.querySelectorAll('[data-uid]')) chip.classList.toggle('is-speaking', talking.has(chip.dataset.uid));
+  }
+
   const stage = el('div', { class: 'lb-stage' },
     el('div', { class: 'lb-bar' }, turnLine, ring),
     seats, watching, controls, boardHost);
   const root = el('div', { class: 'games lb gm-table' },
     el('div', { class: 'lb-head' },
       el('a', { class: 'lb-icon', href: '#/games', 'aria-label': 'All games' }, '←'),
-      icon, title, reactToggle, copy, muteButton()),
+      icon, title, reactToggle, voiceToggle, copy, muteButton()),
     el('div', { class: 'live-notice' }, notice, retry, replayLink),
-    banner, error, stage, reactions, invitePanel);
+    voiceBar, banner, error, stage, reactions, invitePanel);
   host.append(root);
 
   const nameOf = (who) => playerName(typeof who === 'number' ? table?.players[who] : who);
@@ -505,8 +570,11 @@ function mountTable(host, id) {
     const q = search.value.trim().toLowerCase();
     results.replaceChildren();
     if (q.length < 2) return;
+    // People with the app open come first.
+    const online = new Set(hub.state.online);
     const found = store.people
       .filter((p) => p.kind === 'student' && (p.name.toLowerCase().includes(q) || String(p.reg_no || p.id).toLowerCase().includes(q)))
+      .sort((a, b) => online.has(b.id) - online.has(a.id))
       .slice(0, 8);
     if (!found.length) results.append(el('li', { class: 'lb-small', text: 'No student matches.' }));
     for (const person of found) {
@@ -526,7 +594,8 @@ function mountTable(host, id) {
         },
       }, invited.has(person.id) ? 'Invited' : 'Invite');
       results.append(el('li', {},
-        avatar({ pid: person.id }, 36),
+        el('span', { class: 'lb-dot-host' }, avatar({ pid: person.id }, 36),
+          online.has(person.id) ? el('span', { class: 'lb-online-dot', role: 'img', 'aria-label': 'Online', title: 'Online now' }) : null),
         el('span', { class: 'lb-list-name' }, el('b', { text: person.name }), person.reg_no ? el('span', { class: 'lb-small', text: `Reg ${person.reg_no}` }) : null),
         button));
     }
@@ -581,13 +650,24 @@ function mountTable(host, id) {
   function linger() {
     finished = true;
     lingering ||= setTimeout(() => {
-      socket.close();
+      lingerOver = true;
       showReactions(false);
+      // People still talking keep the table open until they leave voice.
+      if (!voice.joined) closeTable();
     }, FINISHED_LINGER_MS);
   }
 
+  function closeTable() {
+    voice.leave();
+    socket.close();
+    voiceToggle.hidden = true;
+    voiceBar.hidden = true;
+  }
+
   function onMessage(msg) {
-    if (msg.t === 'state') {
+    if (msg.t === 'voice' || msg.t === 'voice.signal' || (msg.t === 'error' && msg.code === 'voice_full')) {
+      voice.handle(msg);
+    } else if (msg.t === 'state') {
       table = msg;
       error.textContent = '';
       if (table.you != null && hub.state.invites.some((invite) => invite.id === id)) hub.dismissInvite(id);
@@ -602,6 +682,8 @@ function mountTable(host, id) {
 
   function onStatus(status) {
     replayLink.hidden = true;
+    if (status === 'open') voice.reconnected();
+    else if (status === 'private' || status === 'unavailable') voice.leave();
     if (finished) {
       notice.textContent = '';
       retry.hidden = true;
@@ -618,12 +700,15 @@ function mountTable(host, id) {
   }
 
   search.addEventListener('input', renderResults);
+  renderVoice();
   const onVisible = () => syncTicker();
   document.addEventListener('visibilitychange', onVisible);
   offs.push(
     hub.on('hello', () => {
       if (table) render();
+      renderResults();
     }),
+    hub.on('online', () => renderResults()),
     hub.on('error', (msg) => {
       if (msg.re !== 'invite') return;
       inviteNote.textContent = HUB_ERRORS[msg.code] || 'The invite could not be sent.';
@@ -646,6 +731,7 @@ function mountTable(host, id) {
       document.removeEventListener('pointerdown', onOutside);
       document.removeEventListener('keydown', onEscape);
       offs.forEach((off) => off());
+      voice.destroy();
       socket.close();
       renderer?.destroy();
     },
