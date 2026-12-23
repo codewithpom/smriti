@@ -1,9 +1,21 @@
 import { requireAdmin, errorResponse, jsonResponse } from '../../_shared/auth.js';
-import { storage } from '../../_shared/store.js';
+import { storage, getJson } from '../../_shared/store.js';
 import { toNetscape } from '../../_shared/cookies.js';
 
 const COOKIE_KEY = 'secrets/fb-cookies.txt';
 const URL_KEY = 'secrets/fb-url.txt';
+const STATUS_KEY = 'status/facebook.json';
+const STATES = new Set(['ok', 'failed', 'not_set_up']);
+
+// The result of the last automatic check. Only these three fields are passed on; anything odd counts as none.
+function lastResult(value) {
+  if (!value || !STATES.has(value.state)) return null;
+  const { state, added = 0, at = null } = value;
+  if (!Number.isInteger(added) || added < 0) return null;
+  if (at !== null && (typeof at !== 'string' || Number.isNaN(Date.parse(at)))) return null;
+  if (at === null && state !== 'not_set_up') return null;
+  return { state, added, at };
+}
 
 export async function onRequestPost({ request, env }) {
   const auth = await requireAdmin(request, env);
@@ -34,7 +46,8 @@ export async function onRequestGet({ request, env }) {
     const cookie = await store.get(COOKIE_KEY);
     const url = await store.get(URL_KEY);
     const bytes = cookie ? cookie.size ?? (await new Response(cookie.body).arrayBuffer()).byteLength : 0;
-    return jsonResponse({ present: !!cookie, bytes, updated: cookie?.uploaded ? new Date(cookie.uploaded).toISOString() : null, hasUrl: !!url });
+    const last = lastResult(await getJson(store, STATUS_KEY));
+    return jsonResponse({ present: !!cookie, bytes, updated: cookie?.uploaded ? new Date(cookie.uploaded).toISOString() : null, hasUrl: !!url, last });
   } catch { return errorResponse(500, 'storage_error'); }
 }
 

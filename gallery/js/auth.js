@@ -5,6 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { firebaseConfig } from './firebase-config.js';
 import { API } from './config.js';
+import { clearSavedData } from './datacache.js';
 
 const app = initializeApp(firebaseConfig); // other modules reach the same app via getApp()
 const auth = getAuth(app);
@@ -23,8 +24,14 @@ export function signIn() {
   return signInWithPopup(auth, provider);
 }
 
-export function signOut() {
+export async function signOut() {
+  // The next person on this device must not find the gallery data. A failed wipe must not keep anyone signed in.
+  try { await clearSavedData(); } catch { /* sign out anyway */ }
   return fbSignOut(auth);
+}
+
+export function currentUid() {
+  return auth.currentUser?.uid ?? null;
 }
 
 // Fresh Firebase ID token for the signed-in user, or null. Sent as the Bearer token on /api/* calls.

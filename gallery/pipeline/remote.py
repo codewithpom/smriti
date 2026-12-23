@@ -2,6 +2,7 @@
 import argparse
 import base64
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ class QuotaDeferred(Exception):
 class Remote:
     backend = "remote"
     originals = True
+    direct_links = False   # True when phones can download straight from the store
 
     def __init__(self):
         self.stats = dict(reads=0, writes=0, deletes=0, lists=0, bytes_out=0, bytes_in=0)
@@ -37,6 +39,10 @@ class Remote:
 
     def put_json(self, key, obj):
         self.put(key, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), "application/json")
+
+    def put_gzip(self, key, data, content_type=None):
+        # mtime=0 keeps the bytes identical for identical input.
+        self.put(key, gzip.compress(data, mtime=0), content_type)
 
     def pull_dir(self, prefix, dest):
         dest = Path(dest)
@@ -212,6 +218,7 @@ class FirebaseStorageRemote(Remote):
 
     backend = "firebase"
     originals = True
+    direct_links = True
     scope = "https://www.googleapis.com/auth/devstorage.read_write"
     api_root = "https://storage.googleapis.com/storage/v1"
     upload_root = "https://storage.googleapis.com/upload/storage/v1"
@@ -276,9 +283,18 @@ class FirebaseStorageRemote(Remote):
         self.stats["writes"] += 1
         self.stats["bytes_in"] += len(payload)
 
-    def _upload(self, key, source, size, content_type=None):
+    def put_gzip(self, key, data, content_type=None):
+        payload = gzip.compress(data, mtime=0)
+        # Google must record the encoding, or a phone receives raw gzip bytes.
+        self._upload(key, payload, len(payload), content_type, encoding="gzip")
+        self.stats["writes"] += 1
+        self.stats["bytes_in"] += len(payload)
+
+    def _upload(self, key, source, size, content_type=None, encoding=None):
         url = f"{self.upload_root}{self.bucket_path}"
         params = {"uploadType": "media", "name": key}
+        if encoding:
+            params["contentEncoding"] = encoding
         self._request("POST", url, params=params, data=source,
                       headers={"Content-Type": content_type or "application/octet-stream",
                                "Content-Length": str(size)})

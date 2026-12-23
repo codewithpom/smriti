@@ -12,6 +12,9 @@ const QID = /^(f[A-Za-z0-9:_.-]{1,40}|c[0-9]{1,6}|s[A-Za-z0-9_.-]{1,40})$/;
 const ANSWER = /^[A-Za-z0-9_.:-]{1,64}$/;
 const PID = /^(S[0-9]{4,6}|STAFF_N_[a-z0-9_]{1,40})$/;
 const QUESTIONS_TTL_MS = 5 * 60 * 1000;
+// People and answers already update live. The scan only refreshes photo counts, so corrections can share a run,
+// and the daily run picks up anything left.
+const SCAN_GAP_MS = 3 * 60 * 60 * 1000;
 let questionsCache;
 let questionsExpiry = 0;
 
@@ -30,7 +33,7 @@ async function loadQuestions(env) {
 async function queue(env, corrections) {
   const key = `review/corrections/${String(Date.now()).padStart(13, '0')}-${crypto.randomUUID()}.json`;
   await putJson(storage(env), key, corrections);
-  try { await requestScan(env); } catch { /* the file is saved; the next scan picks it up */ }
+  try { await requestScan(env, {}, { minGapMs: SCAN_GAP_MS }); } catch { /* the file is saved; the next scan picks it up */ }
 }
 
 export async function onRequestPost(context) {

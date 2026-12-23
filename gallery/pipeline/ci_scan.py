@@ -22,7 +22,7 @@ import dedupe
 import faces
 import obfuscate
 import people_store
-from remote import STATE_ALLOWLIST, QuotaDeferred, migrate, open_remote, supports_originals, usage
+from remote import SITE_JSON, STATE_ALLOWLIST, QuotaDeferred, migrate, open_remote, supports_originals, usage
 
 PIPE = Path(__file__).resolve().parent
 GALLERY = PIPE.parent
@@ -30,6 +30,9 @@ DATA = GALLERY / "data"
 SRC = Path(os.environ.get("RKMV_SOURCE", GALLERY.parent / "sorted"))
 PEOPLE = Path(os.environ.get("RKMV_PEOPLE", GALLERY.parent / "hello" / "data"))
 run_faces = faces
+FX_KEY = "state/fx.tar.gz"
+FB_ARCHIVE_KEY = "state/fb_archive.sqlite3"
+WEB_INDEX_KEY = "web/index.json"
 
 
 def now():
@@ -61,7 +64,7 @@ def _status(remote, state, stage, step, steps, started, counts=None):
                     f"faces={counts.get('faces', 0)} published={counts.get('published', 0)}")
 
 
-def _pull(remote):
+def _pull(remote, keep=()):
     PEOPLE.mkdir(parents=True, exist_ok=True)
     remote.unpack_get("state/people.tar.gz", PEOPLE)
     remote.pull_dir("people/", PEOPLE)
@@ -69,13 +72,131 @@ def _pull(remote):
     keys = [key for key, _ in remote.ls("state/")]
     for key in keys:
         rel = key[len("state/"):]
-        if rel == "fx.tar.gz" or any(Path(rel).match(pattern) or ("/**" in pattern and rel.startswith(pattern.split("/**")[0] + "/")) for pattern in STATE_ALLOWLIST):
+        if key not in keep and any(Path(rel).match(pattern) or ("/**" in pattern and rel.startswith(pattern.split("/**")[0] + "/")) for pattern in STATE_ALLOWLIST):
             target = DATA / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             payload = remote.get(key)
             if payload is not None:
                 target.write_bytes(payload)
-    remote.unpack_get("state/fx.tar.gz", DATA / "fx")
+
+
+def _fingerprint(folder):
+    return {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in folder.rglob("*") if path.is_file()}
+
+
+class _FaceCache:
+    """state/fx.tar.gz is over 100 MB, so it moves only when a step needs it."""
+
+    def __init__(self, remote):
+        self.remote = remote
+        self.before = None   # None until fetched; an unfetched cache is never uploaded
+
+    def fetch(self):
+        if self.before is not None:
+            return
+        found = self.remote.unpack_get(FX_KEY, DATA / "fx")
+        self.before = _fingerprint(DATA / "fx") if found else {}
+
+    def save(self):
+        if self.before is not None and _fingerprint(DATA / "fx") != self.before:
+            self.remote.pack_put(FX_KEY, DATA / "fx")
+
+
+def write_web(remote, files):
+    """Compressed, content-named copies that phones download directly. The list is written last,
+    so it never names a file that is not there yet."""
+    if not remote.direct_links:
+        return
+    old = remote.get_json(WEB_INDEX_KEY, {})
+    rows = dict(old.get("files", {}))
+    replaced = []
+    changed = False
+    for name in SITE_JSON:
+        if name not in files:
+            continue
+        data = files[name]
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        row = rows.get(name)
+        if row and row["hash"] == digest:
+            continue
+        key = f"web/{name}-{digest}.json"
+        remote.put_gzip(key, data, "application/json")
+        if row:
+            replaced.append(row["key"])
+        rows[name] = {"hash": digest, "key": key, "size": len(data)}
+        changed = True
+    if not changed:
+        return
+    remote.put_json(WEB_INDEX_KEY, {"version": 1, "at": now(), "files": rows, "previous": replaced})
+    # One old version stays for phones that still hold the old list.
+    keep = {row["key"] for row in rows.values()} | set(replaced)
+    remote.delete([key for key in old.get("previous", []) if key not in keep])
+
+
+def _backfill_web(remote):
+    """Create the phone copies from what is already stored, the first time only."""
+    if not remote.direct_links or remote.get(WEB_INDEX_KEY) is not None:
+        return
+    files = {name: remote.get(f"data/{name}.json") for name in SITE_JSON}
+    if None not in files.values():
+        write_web(remote, files)
+
+
+def _facebook_status(remote, state, added):
+    remote.put_json("status/facebook.json", {"state": state, "added": added, "at": now()})
+
+
+def _fetch_facebook(remote, verbose):
+    """Run the saved Facebook check. Returns the new photo paths and whether the download archive changed.
+    A failure is reported in status/facebook.json and never fails the scan."""
+    cookie_path = PIPE / ".fb-cookies.txt"
+    archive = DATA / "fb_archive.sqlite3"
+    stored = None
+    before = set((SRC / "facebook").glob("*.jpg"))
+    state = "failed"
+    try:
+        cookies = remote.get("secrets/fb-cookies.txt")
+        url = remote.get("secrets/fb-url.txt")
+        if not cookies or not url:
+            # Written only on a change, to save storage writes on every daily run.
+            if remote.get_json("status/facebook.json", {}).get("state") != "not_set_up":
+                _facebook_status(remote, "not_set_up", 0)
+            return [], False
+        stored = remote.get(FB_ARCHIVE_KEY)
+        DATA.mkdir(parents=True, exist_ok=True)
+        if stored is not None:
+            archive.write_bytes(stored)
+        cookie_path.write_bytes(cookies)
+        text_url = url.decode().strip()
+        print(f"::add-mask::{text_url}")
+        for line in cookies.decode(errors="ignore").splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 7 and parts[6]:
+                print(f"::add-mask::{parts[6]}")
+        from ingest_facebook import main as facebook_main
+        code = _pipeline_output(verbose, facebook_main, ["--url", text_url, "--cookies", str(cookie_path), "--dest", str(SRC), "--archive", str(archive), "--limit", "300", "--sleep", "3-7", "--stop-after-known", "20"])
+        if code == 0:
+            state = "ok"
+    except QuotaDeferred:
+        raise
+    except Exception as error:
+        # Only the type: the message may hold the page address or cookies.
+        _safe_print(f"facebook check failed: {type(error).__name__}")
+    finally:
+        cookie_path.unlink(missing_ok=True)
+    added = sorted(set((SRC / "facebook").glob("*.jpg")) - before)
+    _facebook_status(remote, state, len(added))
+    _safe_print(f"facebook check: state={state} added={len(added)}")
+    changed = archive.is_file() and archive.read_bytes() != stored
+    if changed and state == "failed" and not added:
+        # Nothing was saved, so forget what this attempt marked as downloaded: the next check tries again.
+        if stored is None:
+            archive.unlink()
+        else:
+            archive.write_bytes(stored)
+        changed = False
+    return added, changed
 
 
 def _normalise(data, path):
@@ -165,7 +286,7 @@ def _merge_corrections(remote):
     return used
 
 
-def _apply_reviews(remote, catalog, statuses):
+def _apply_reviews(remote, catalog, statuses, fx=None):
     changed = False
     kept = []
     deleted_images = []
@@ -216,6 +337,8 @@ def _apply_reviews(remote, catalog, statuses):
             kept.append(entry)
         else:
             item["state"] = "rejected"
+            if fx:
+                fx.fetch()   # its saved face results must go too
             (DATA / "fx" / entry["id"]).unlink(missing_ok=True)
             for cache in (DATA / "fx").glob(f"*/{entry['id']}.json"):
                 cache.unlink(missing_ok=True)
@@ -392,8 +515,13 @@ def scan(args, remote=None):
     try:
         pending_snapshot = remote.ls("pending/")
         review_snapshot = remote.ls("review/")
-        if (not pending_snapshot and not review_snapshot and not args.fetch_facebook and
+        # Facebook goes first, so that a day with nothing new stops before the expensive pull.
+        fb_photos, fb_changed = _fetch_facebook(remote, verbose) if args.fetch_facebook else ([], False)
+        if (not pending_snapshot and not review_snapshot and not fb_photos and
                 not args.recluster and not args.reembed and not args.eval):
+            if fb_changed:
+                remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
+            _backfill_web(remote)
             _status(remote, "done", "done", steps, steps, started, counts)
             _safe_print("scan complete: new=0 duplicates=0 faces=0 published=0")
             output = os.environ.get("GITHUB_OUTPUT")
@@ -409,7 +537,8 @@ def scan(args, remote=None):
         if {photo["id"] for photo in published} - {entry["id"] for entry in catalog}:
             _safe_print("scan blocked: seed the complete private catalog before scanning an existing archive")
             raise RuntimeError("seed the complete private catalog before scanning an existing archive")
-        _pull(remote)
+        _pull(remote, keep=(FB_ARCHIVE_KEY,) if fb_changed else ())
+        fx_cache = _FaceCache(remote)
         if args.eval:
             import eval_match
             _pipeline_output(verbose, eval_match.main, ["--clusters"])
@@ -451,30 +580,10 @@ def scan(args, remote=None):
             uid = _uploader(key)
             affected.add(uid)
             upload_records.append((key, uid, filename, digest, date))
-        if args.fetch_facebook:
-            cookies = remote.get("secrets/fb-cookies.txt")
-            url = remote.get("secrets/fb-url.txt")
-            if cookies and url:
-                cookie_path = PIPE / ".fb-cookies.txt"
-                try:
-                    cookie_path.write_bytes(cookies)
-                    text_url = url.decode().strip()
-                    print(f"::add-mask::{text_url}")
-                    for line in cookies.decode(errors="ignore").splitlines():
-                        parts = line.split("\t")
-                        if len(parts) >= 7 and parts[6]:
-                            print(f"::add-mask::{parts[6]}")
-                    from ingest_facebook import main as facebook_main
-                    before_fb = {p.relative_to(SRC).as_posix() for p in SRC.rglob("*.jpg")}
-                    _pipeline_output(verbose, facebook_main, ["--url", text_url, "--cookies", str(cookie_path), "--dest", str(SRC), "--archive", str(DATA / "fb_archive.sqlite3"), "--limit", "300", "--sleep", "3-7"])
-                    for path in sorted((SRC / "facebook").glob("*.jpg")):
-                        rel = path.relative_to(SRC).as_posix()
-                        if rel not in before_fb:
-                            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                            shutil.copy2(path, uploads_dir / path.name)
-                            upload_records.append((None, "", path.name, digest, catalog_mod.parse_date(path.name)))
-                finally:
-                    cookie_path.unlink(missing_ok=True)
+        for path in fb_photos:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            shutil.copy2(path, uploads_dir / path.name)
+            upload_records.append((None, "", path.name, digest, catalog_mod.parse_date(path.name)))
         if args.reembed and supports_originals(remote):
             remote.pull_dir("originals/", SRC)   # every album, so archive photos are re-embedded too
         stage = "dedupe"
@@ -532,6 +641,7 @@ def scan(args, remote=None):
         _status(remote, "running", stage, 6, steps, started, counts)
         reembed = args.reembed and supports_originals(remote)
         if ids or reembed:
+            fx_cache.fetch()
             _pipeline_output(verbose, run_faces.extract, reembed=reembed)
         if ids or args.recluster or reembed:
             _pipeline_output(verbose, run_faces.match)
@@ -542,7 +652,7 @@ def scan(args, remote=None):
         corrections_merged = _merge_corrections(remote)
         if corrections_merged and (DATA / "faces_raw.json").exists():
             _pipeline_output(verbose, run_faces.match)
-        catalog, changed, deleted_images, deleted_reviews = _apply_reviews(remote, catalog, statuses)
+        catalog, changed, deleted_images, deleted_reviews = _apply_reviews(remote, catalog, statuses, fx_cache)
         counts["published"] = sum(1 for rows in statuses.values() for row in rows if row.get("state") == "live")
         path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
         stage = "build"
@@ -568,10 +678,15 @@ def scan(args, remote=None):
                 os.umask(old_mask)
         else:
             img_written = remote.push_dir(GALLERY / "img", "img/", only_changed=True) > 0
-        for name in ("photos", "people", "graph", "questions", "clusters", "pending"):
+        web_files = {}
+        for name in (*SITE_JSON, "pending"):
             target = site_data / f"{name}.json"
             if target.exists():
-                remote.put(f"data/{name}.json", target.read_bytes(), "application/json")
+                data = target.read_bytes()
+                remote.put(f"data/{name}.json", data, "application/json")
+                if name in SITE_JSON:
+                    web_files[name] = data
+        write_web(remote, web_files)
         if site_data != DATA:
             shutil.rmtree(site_data.parent, ignore_errors=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -583,9 +698,7 @@ def scan(args, remote=None):
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(item, target)
             remote.push_dir(state, "state/", only_changed=True)
-        fx = DATA / "fx"
-        if fx.exists():
-            remote.pack_put("state/fx.tar.gz", fx)
+        fx_cache.save()
         _write_user_status(remote, statuses)
         usage(remote)
         _status(remote, "done", "done", steps, steps, started, counts)

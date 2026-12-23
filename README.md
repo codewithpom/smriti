@@ -145,7 +145,19 @@ After the first deploy, the `scan` workflow takes over processing and publishing
 3. **Pages secret** `GITHUB_DISPATCH_TOKEN`: a fine-grained token for this repo only, with Actions read/write and Variables read/write. It lets uploads start the workflow on `automation/scan` and lets the storage radio set `STORAGE_BACKEND`.
 4. **Seed once from your machine.** Run `python gallery/pipeline/ci_scan.py --backfill-hashes <albums dir>` (adds the hashes and marks existing duplicates). Then run `obfuscate.py --src gallery --out <dir>` and `python gallery/pipeline/remote.py seed --data gallery/data --site <dir> --people <people dir>` (`--site` is the obfuscate output, so the served JSON and the stored images use the same renamed paths), adding `--originals <albums dir>` on R2. The seed respects the KV daily write budget, so rerun it the next day if it stops early.
 
-A run costs nothing when nothing is pending (the daily cron exits in seconds). Uploads in a burst share one queued run.
+A run costs nothing when nothing is pending (the daily cron exits in seconds). Uploads in a burst share one queued run. Corrections from Review start at most one scan every 3 hours; the daily run picks up the rest. The large face-results file moves only when there are new photos or a rejection.
+
+The daily run also checks Facebook once cookies and the page address are saved in Admin (with the page owner's permission). It stops early when nothing is new, new photos wait for approval, and Admin shows the last result.
+
+### Direct downloads (Firebase Storage)
+
+With `PHOTOS_BACKEND=firebase`, browsers download the gallery data straight from Google through 60-second links and keep it on the device until sign-out, a different account or a block. The bucket must allow the site to read the replies. Put this in `cors.json`, with your own site address, and run `gcloud storage buckets update gs://<bucket> --cors-file=cors.json`:
+
+```json
+[{"origin": ["https://<project>.pages.dev"], "method": ["GET"], "responseHeader": ["Content-Type"], "maxAgeSeconds": 3600}]
+```
+
+Without it, or if anything else fails, the site uses `/api/data` as before.
 
 Seed the complete private catalog before enabling ingest on an existing gallery. The scanner refuses to rebuild if any published photo is absent from the stored catalog, preserving the live archive and queued uploads until seeding is complete. The served JSON alone cannot replace the original pipeline state and face embeddings.
 

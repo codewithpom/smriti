@@ -1,5 +1,6 @@
 // Shared data store: fetches the JSON once, builds lookups, notifies listeners (open-question count).
-import { getToken, currentProfile, isAdmin, onUser } from './auth.js';
+import { getToken, currentUid, currentProfile, isAdmin, onUser } from './auth.js';
+import { loadDirect, clearSavedData } from './datacache.js';
 import { loadMyVotes, loadProgress, watchProgress } from './votes.js';
 import { API, DEMO } from './config.js';
 import { staffKey } from './util.js';
@@ -185,11 +186,30 @@ async function startLive() {
 }
 
 // New listeners and settled questions for each signed-in user.
-onUser(() => { stopLive(); loading = null; });
+onUser((user) => {
+  stopLive();
+  loading = null;
+  if (!user) clearSavedData(); // also covers a session that ended without the Sign out button
+});
 
 let loading = null;
+const DATA = ['photos', 'people', 'graph', 'questions'];
+
+// Downloads straight from storage, reusing copies saved on this device. null means: use get() instead.
+async function getDirect() {
+  if (REVIEW) return null;
+  try {
+    const token = await getToken();
+    const uid = currentUid();
+    return token && uid ? await loadDirect({ names: DATA, uid, token, api: API }) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function doLoad() {
-  const [photos, people, graph, questions] = await Promise.all([
+  const direct = await getDirect();
+  const [photos, people, graph, questions] = direct ? DATA.map((name) => direct[name]) : await Promise.all([
     get('photos', true), get('people', true), get('graph', false), get('questions', false),
   ]);
   let open = questions || [];

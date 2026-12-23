@@ -86,6 +86,22 @@ describe('auto-ingest endpoints', () => {
     }
   });
 
+  test('requestScan can wait a while after the last scan, so small corrections share one run', async () => {
+    const env = { ...GH, PHOTOS: r2() };
+    const { getJson: read, storage: open } = await import('../_shared/store.js');
+    const last = (minutes, state = 'done') => objects.set('status/scan.json', new TextEncoder().encode(JSON.stringify({ state, updatedAt: new Date(Date.now() - minutes * 60000).toISOString() })));
+    const gap = { minGapMs: 3 * 60 * 60 * 1000 };
+    last(60);
+    assert.equal(await requestScan(env, {}, gap), 'waiting');
+    assert.equal((await read(open(env), 'status/scan.json')).state, 'done', 'waiting is not shown as queued');
+    last(181);
+    assert.equal(await requestScan(env, {}, gap), 'queued');
+    last(60, 'failed');
+    assert.equal(await requestScan(env, {}, gap), 'queued', 'a failed scan is retried');
+    last(1);
+    assert.equal(await requestScan(env), 'queued', 'uploads never wait');
+  });
+
   test('requestScan debounces a fresh queued run and dispatches otherwise', async () => {
     const env = { ...GH, PHOTOS: r2() };
     assert.equal(await requestScan({ PHOTOS: r2() }), 'not_configured');
