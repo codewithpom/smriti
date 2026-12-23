@@ -398,6 +398,23 @@ button.cx-move {
   }
 }
 
+/* A running match on a phone: both players and the whole board fit one screen; the move list is below. */
+@media (max-width: 639px) {
+  .games.is-playing .cx { gap: 6px; max-width: 520px; }
+  .is-playing .cx-toss:not(:has(> :not([hidden]))) { display: none; }
+  .is-playing .cx-chip { padding: 1px 14px; font-size: 13px; }
+  .is-playing .cx-player { min-height: 44px; padding: 2px 8px; }
+  .is-playing .cx-who { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .is-playing .cx-stage {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: max(264px, min(520px, 100dvh - 264px));
+    margin-inline: auto;
+    padding: 4px;
+    border-radius: 10px;
+  }
+}
+
 @keyframes cx-shake {
   20% { transform: translateX(-9px) rotate(-0.8deg); }
   40% { transform: translateX(8px) rotate(0.8deg); }
