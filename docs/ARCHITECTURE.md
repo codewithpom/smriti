@@ -40,3 +40,11 @@ The only custom auth code is one small token check in `functions/_shared/auth.js
 - Tally: 3 tests with fabricated votes.
 
 The emulator is a Java program, which is the only reason a JDK appears in the setup. firebase-tools 13.x runs on Java 17; newer versions need Java 21.
+
+## Chat and games
+`gallery/live` is a separate Worker, `smriti-live`, with two Durable Object classes: one `Hub` (chat, coins, lobby, invites, leaderboard) and one `Table` per game. A Pages project cannot host Durable Objects itself, so Pages Functions check the login and forward the WebSocket through a binding; the Worker has no public address. The full protocol is in [`gallery/live/CONTRACT.md`](../gallery/live/CONTRACT.md).
+
+- **The server owns the game.** Browsers send moves; rules, dice, cards and turn timers run in the `Table`. Spectators and opponents are never sent a hidden hand.
+- **Idle rooms cost nothing.** Sockets hibernate, pings are answered without waking the object, and nothing polls.
+- **Coins cannot be sent by a browser.** Only the Functions (a stored vote, a published photo) and finished tables can award them, once per item and with a daily cap.
+- **It is optional.** Without the repository variable `LIVE_WORKER` the site deploys as before and hides the Chat and Games links.

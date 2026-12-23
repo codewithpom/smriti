@@ -4,6 +4,7 @@ import { requireApproved, requireAdmin, errorResponse, jsonResponse } from '../.
 import { firestoreDb } from '../../_shared/firestore.js';
 import { storage, getJson, putJson } from '../../_shared/store.js';
 import { requestScan } from '../../_shared/github.js';
+import { award } from '../../_shared/live.js';
 import { settleQuestion, overrideQuestion, settlePerson, settleAll } from '../../_shared/settle.js';
 
 const MAX_BYTES = 1024;
@@ -32,7 +33,8 @@ async function queue(env, corrections) {
   try { await requestScan(env); } catch { /* the file is saved; the next scan picks it up */ }
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(context) {
+  const { request, env } = context;
   const text = await request.text();
   let body = null;
   try { body = text.length <= MAX_BYTES ? JSON.parse(text) : null; } catch { /* rejected after the sign-in check */ }
@@ -54,8 +56,15 @@ export async function onRequestPost({ request, env }) {
     };
     const { email, uid } = auth.user;
     let result;
-    if (shape === 'qid') result = await settleQuestion(deps, { qid: body.qid, uid });
-    else if (shape === 'answer,qid') result = await overrideQuestion(deps, { qid: body.qid, answer: body.answer, email });
+    if (shape === 'qid') {
+      result = await settleQuestion(deps, { qid: body.qid, uid });
+      // Paid once per question, and only when the vote is really stored: undoing and answering again earns nothing.
+      if (result.voted) {
+        const paying = award(env, uid, `review:${body.qid}`, 'review');
+        if (typeof context.waitUntil === 'function') context.waitUntil(paying);
+        else await paying;
+      }
+    } else if (shape === 'answer,qid') result = await overrideQuestion(deps, { qid: body.qid, answer: body.answer, email });
     else if (shape === 'pid') result = await settlePerson(deps, { pid: body.pid, email });
     else result = await settleAll(deps);
     return jsonResponse({ ok: true, ...result });

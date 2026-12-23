@@ -118,3 +118,16 @@ test('unknown ids are 404 and Firestore problems are 503', async () => {
   firestoreDown = true;
   assert.deepEqual(await post({ qid: 'c1' }), { status: 503, ok: false, error: 'firestore_unavailable' });
 });
+
+test('a stored vote is offered for coins once per question; no vote and no live service pay nothing', async () => {
+  const awards = [];
+  const HUB = { idFromName: (name) => name, get: () => ({ fetch: async (url, init) => { awards.push([new URL(url).pathname, JSON.parse(init.body)]); return Response.json({ paid: 5 }); } }) };
+  await post({ qid: 'c1' }, { env: { ...CONFIGURED, HUB } });
+  assert.equal(awards.length, 0);
+  voted = true;
+  assert.equal((await post({ qid: 'c1' }, { env: { ...CONFIGURED, HUB } })).voted, true);
+  assert.deepEqual(awards, [['/award', { uid: 'student-1', key: 'review:c1', kind: 'review' }]]);
+  assert.equal((await post({ qid: 'c1' })).status, 200);
+  const broken = { idFromName: (name) => name, get: () => ({ fetch: async () => { throw new Error('down'); } }) };
+  assert.equal((await post({ qid: 'c1' }, { env: { ...CONFIGURED, HUB: broken } })).status, 200);
+});

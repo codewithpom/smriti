@@ -326,6 +326,7 @@ def pages_config(env):
     values["SCAN_HOLD"] = env.get("SCAN_HOLD", "false").lower()
     values["UPLOAD_HOLD"] = env.get("UPLOAD_HOLD", "false").lower()
     values["FIREBASE_STORAGE_BUCKET"] = env.get("FIREBASE_STORAGE_BUCKET", "")
+    values["LIVE_WORKER"] = env.get("LIVE_WORKER", "")
     if values["SCAN_HOLD"] not in ("true", "false"):
         raise SystemExit("missing or invalid setting: SCAN_HOLD")
     if values["UPLOAD_HOLD"] not in ("true", "false"):
@@ -353,6 +354,11 @@ def pages_config(env):
              f'UPLOAD_HOLD = "{values["UPLOAD_HOLD"]}"']
     if values["FIREBASE_STORAGE_BUCKET"]:
         lines.append(f'FIREBASE_STORAGE_BUCKET = "{values["FIREBASE_STORAGE_BUCKET"]}"')
+    if values["LIVE_WORKER"]:
+        # Chat and games live in a separate Worker; Pages only binds its Durable Objects.
+        for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table")):
+            lines.extend(["", "[[durable_objects.bindings]]", f'name = "{binding_name}"',
+                          f'class_name = "{class_name}"', f'script_name = "{values["LIVE_WORKER"]}"'])
     return "\n".join(lines) + "\n"
 
 
