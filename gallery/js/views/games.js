@@ -1,15 +1,21 @@
-// Games lobby (#/games) and one table (#/games/<id>).
+// Games lobby (#/games) and one table (#/games/<id>). History lives in game-history.js.
 import { hub, openTable, playerName, confirmButton } from '../live.js';
 import { store } from '../store.js';
 import { el } from '../util.js';
+import { avatar, flyReaction, REACTIONS, sound, stamp, sticker } from '../games/fx.js';
+import * as history from './game-history.js';
+import { art, face, gameName, META, muteButton, TEAM_NAMES } from './game-history.js';
 
-const GAMES = {
-  handcricket: { name: 'Hand cricket', min: 2, max: 2, load: () => import('../games/handcricket.js') },
-  chess: { name: 'Chess', min: 2, max: 2, load: () => import('../games/chess.js') },
-  ludo: { name: 'Ludo', min: 2, max: 4, load: () => import('../games/ludo.js') },
-  uno: { name: 'Uno', min: 2, max: 6, load: () => import('../games/uno.js') },
-  penfight: { name: 'Pen fight', min: 2, max: 2, load: () => import('../games/penfight.js') },
+const LOAD = {
+  handcricket: () => import('../games/handcricket.js'),
+  chess: () => import('../games/chess.js'),
+  ludo: () => import('../games/ludo.js'),
+  uno: () => import('../games/uno.js'),
+  penfight: () => import('../games/penfight.js'),
 };
+// Seconds per turn, only used to size the countdown ring.
+const TURN_SECONDS = { handcricket: 30, chess: 180, ludo: 30, uno: 45, penfight: 45 };
+const FINISHED_LINGER_MS = 60000;
 const HUB_ERRORS = {
   table_limit: 'You already have a table waiting for players.',
   not_seated: 'Only players at this table can invite.',
@@ -21,18 +27,16 @@ const TABLE_ERRORS = {
   full: 'This table is full.',
   private: 'This table is private.',
   not_host: 'Only the host can do that.',
+  team_full: 'That side is full.',
+  team_empty: 'Both sides need at least one player.',
   bad_message: 'That did not work. Try again.',
 };
 
-const gameName = (id) => GAMES[id]?.name || id;
 const hostUid = (host) => host?.uid ?? host;
-
-function section(title, ...kids) {
-  return el('section', { class: 'gm-section' }, el('h2', { class: 'section-title', text: title }), ...kids);
-}
 
 export function mount(host, ctx) {
   const id = ctx.parts[1];
+  if (id === 'history') return history.mount(host, ctx);
   if (id) return mountTable(host, id);
   return mountLobby(host, ctx);
 }
@@ -41,107 +45,144 @@ export function mount(host, ctx) {
 
 function mountLobby(host, ctx) {
   const offs = [];
+  const creators = [];
   let creating = false;
   let tab = 'overall';
   let rows = null;
 
-  const notice = el('p', { class: 'muted', role: 'status' });
-  const retry = el('button', { type: 'button', class: 'btn', onclick: () => hub.retry() }, 'Try again');
+  const notice = el('p', { class: 'lb-empty', role: 'status' });
+  const retry = el('button', { type: 'button', class: 'lb-btn', onclick: () => hub.retry() }, 'Try again');
   const error = el('p', { class: 'small', role: 'alert' });
 
-  const gameSelect = el('select', { class: 'input' }, Object.entries(GAMES).map(([key, game]) => el('option', { value: key }, game.name)));
-  const seatSelect = el('select', { class: 'input' });
-  const privateBox = el('input', { type: 'checkbox' });
-  const create = el('button', { type: 'submit', class: 'btn btn-primary' }, 'Create table');
-  const form = el('form', { class: 'gm-new' },
-    el('label', { class: 'gm-field' }, 'Game', gameSelect),
-    el('label', { class: 'gm-field' }, 'Players', seatSelect),
-    el('label', { class: 'check' }, privateBox, 'Private'),
-    create);
-
-  const invites = el('div', {});
-  const invitesSection = section('Invites', invites);
-  const open = el('div', {});
-  const playing = el('div', {});
-  const board = el('div', { class: 'gm-board-wrap' });
-  const tabs = el('div', { class: 'chips', role: 'group', 'aria-label': 'Leaderboard' },
-    [['overall', 'Overall'], ...Object.entries(GAMES).map(([key, game]) => [key, game.name]), ['coins', 'Coins']].map(([key, text]) => el('button', {
+  // A row of chunky radio buttons; returns the node and a getter for the chosen number.
+  function toggles(name, label, values, chosen, suffix) {
+    let value = chosen;
+    const buttons = values.map((v) => el('button', {
       type: 'button',
-      class: 'chip',
+      class: 'lb-toggle',
+      'aria-pressed': String(v === value),
+      'aria-label': `${v} ${name}`,
+      onclick: () => {
+        value = v;
+        buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(values[i] === v)));
+        sound('pick');
+      },
+    }, `${v}${suffix}`));
+    return {
+      node: el('div', { class: 'lb-toggles', role: 'group', 'aria-label': name }, el('span', { class: 'lb-toggle-label', 'aria-hidden': 'true', text: label }), buttons),
+      value: () => value,
+    };
+  }
+
+  function gameCard(key) {
+    const meta = META[key];
+    const range = Array.from({ length: meta.max - meta.min + 1 }, (_, i) => meta.min + i);
+    const seats = range.length > 1 ? toggles('players', '👥', range, meta.min, '') : null;
+    const overs = key === 'handcricket' ? toggles('overs', '🏏', [1, 2, 5], 2, ' ov') : null;
+    const privateBox = el('input', { type: 'checkbox' });
+    const go = () => {
+      error.textContent = '';
+      const message = { t: 'table.new', game: key, seats: seats ? seats.value() : meta.min, private: privateBox.checked };
+      if (overs) message.options = { overs: overs.value() };
+      creating = hub.send(message);
+      if (!creating) error.textContent = 'Not connected. Try again in a moment.';
+    };
+    const play = el('button', { type: 'button', class: 'lb-play', onclick: go, 'aria-label': `New ${meta.name} table` },
+      art(key), el('span', { class: 'lb-game-name', text: meta.name }), el('span', { class: 'lb-go', text: 'Play ▶' }));
+    creators.push(play);
+    return el('div', { class: `lb-game lb-${key}` },
+      play,
+      el('div', { class: 'lb-options' },
+        seats?.node,
+        overs?.node,
+        el('label', { class: 'lb-switch' }, privateBox, el('span', { text: '🔒 Private' }))));
+  }
+
+  const picker = el('div', { class: 'lb-grid' }, Object.keys(META).map(gameCard));
+  const invites = el('div', { class: 'lb-tables' });
+  const section = (title, ...kids) => el('section', { class: 'lb-section' }, el('h2', { text: title }), ...kids);
+  const invitesSection = section('💌 You are invited', invites);
+  const open = el('div', { class: 'lb-tables' });
+  const playing = el('div', { class: 'lb-tables' });
+  const board = el('div', { class: 'lb-ranks' });
+  const tabs = el('div', { class: 'lb-chips', role: 'group', 'aria-label': 'Leaderboard' },
+    [['overall', 'Overall'], ...Object.entries(META).map(([key, game]) => [key, game.name]), ['coins', '🪙 Coins']].map(([key, text]) => el('button', {
+      type: 'button',
+      class: 'lb-chip',
       'data-tab': key,
       'aria-pressed': String(key === tab),
       onclick: () => selectTab(key),
     }, text)));
-  const content = el('div', {}, form, error, invitesSection,
-    section('Open tables', open),
-    section('Being played', playing),
-    section('Leaderboard', tabs, board));
+  const content = el('div', {}, error, invitesSection, picker,
+    section('🟢 Open tables', open),
+    section('🔴 Live now', playing),
+    section('🏆 Leaderboard', tabs, board));
 
-  host.append(el('div', { class: 'games' },
-    el('h1', { text: 'Games' }),
+  host.append(el('div', { class: 'games lb' },
+    el('div', { class: 'lb-head' },
+      el('h1', { text: 'Games' }),
+      el('a', { class: 'lb-btn', href: '#/games/history' }, '📜 History'),
+      muteButton()),
     el('div', { class: 'live-notice' }, notice, retry),
     content));
 
-  function fillSeats() {
-    const game = GAMES[gameSelect.value];
-    const options = [];
-    for (let n = game.min; n <= game.max; n += 1) options.push(el('option', { value: String(n) }, String(n)));
-    seatSelect.replaceChildren(...options);
-    seatSelect.value = String(game.min);
-    seatSelect.disabled = game.min === game.max;
+  function tableCard(table, action, extra) {
+    const players = (table.players || []).filter(Boolean);
+    const chairs = [];
+    for (const player of players) chairs.push(face(player, 40, player.team === 0 || player.team === 1 ? `team-${player.team}` : ''));
+    for (let i = players.length; i < table.seats; i += 1) chairs.push(el('span', { class: 'lb-chair', 'aria-hidden': 'true', text: '+' }));
+    return el('article', { class: `lb-table-card lb-${table.game}` },
+      el('div', { class: 'lb-table-top' },
+        art(table.game, 'lb-mini-art'),
+        el('div', {},
+          el('b', { text: gameName(table.game) }),
+          el('span', { class: 'lb-small', text: [`${players.length}/${table.seats}`, table.options?.overs ? `${table.options.overs} ov` : '', table.private ? '🔒' : '', table.from ? `from ${playerName(table.from)}` : ''].filter(Boolean).join(' · ') })),
+        table.status === 'playing' ? el('span', { class: 'lb-live', text: 'LIVE' }) : null),
+      el('div', { class: 'lb-faces' }, chairs),
+      el('div', { class: 'lb-actions' }, el('a', { class: 'lb-btn', href: `#/games/${encodeURIComponent(table.id)}` }, action), extra));
   }
 
-  function tableRow(table, action, extra) {
-    const names = (table.players || []).map(playerName).join(', ');
-    return el('li', { class: 'gm-row' },
-      el('div', { class: 'row-main' },
-        el('span', { class: 'row-name' }, gameName(table.game), table.private ? el('span', { class: 'pill', text: 'Private' }) : null),
-        el('span', { class: 'muted small', text: `${(table.players || []).length} of ${table.seats} seated${names ? `: ${names}` : ''}` }),
-        table.from ? el('span', { class: 'muted small', text: `Invited by ${playerName(table.from)}` }) : null),
-      el('a', { class: 'btn', href: `#/games/${encodeURIComponent(table.id)}` }, action),
-      extra);
-  }
-
-  function list(box, items, emptyText, action) {
-    box.replaceChildren(items.length
-      ? el('ul', { class: 'plain gm-list' }, items.map((table) => tableRow(table, action)))
-      : el('p', { class: 'muted', text: emptyText }));
+  function fill(box, items, emptyText, action) {
+    box.replaceChildren(...(items.length ? items.map((table) => tableCard(table, action)) : [el('p', { class: 'lb-empty', text: emptyText })]));
   }
 
   function renderTables() {
-    list(open, hub.state.tables.filter((t) => t.status === 'waiting'), 'No open tables. Create one.', 'Open');
-    list(playing, hub.state.tables.filter((t) => t.status === 'playing'), 'No games in progress.', 'Watch');
+    fill(open, hub.state.tables.filter((t) => t.status === 'waiting'), 'No open tables. Start one! 👆', 'Join');
+    fill(playing, hub.state.tables.filter((t) => t.status === 'playing'), 'Nothing live. 😴', '👀 Watch');
     invitesSection.hidden = !hub.state.invites.length;
-    invites.replaceChildren(el('ul', { class: 'plain gm-list' }, hub.state.invites.map((invite) => tableRow(invite, 'Join',
+    invites.replaceChildren(...hub.state.invites.map((invite) => tableCard(invite, 'Join',
       el('button', {
         type: 'button',
-        class: 'btn btn-quiet',
+        class: 'lb-icon',
+        'aria-label': 'Dismiss invite',
         onclick: () => {
           hub.dismissInvite(invite.id);
           renderTables();
         },
-      }, 'Dismiss')))));
+      }, '✕'))));
   }
 
   function renderBoard() {
-    if (!rows) {
-      board.replaceChildren(el('p', { class: 'muted', text: 'Loading the leaderboard…' }));
+    if (!rows || !rows.length) {
+      board.replaceChildren(el('p', { class: 'lb-empty', text: rows ? 'Empty throne. Claim it. 👑' : 'Loading…' }));
       return;
     }
-    if (!rows.length) {
-      board.replaceChildren(el('p', { class: 'muted', text: 'Nobody is on this board yet.' }));
-      return;
-    }
-    const columns = tab === 'coins' ? [['coins', 'Coins']] : [['wins', 'Won'], ['losses', 'Lost'], ['draws', 'Drawn'], ['coins', 'Coins']];
-    board.replaceChildren(el('table', { class: 'gm-board' },
-      el('thead', {}, el('tr', {},
-        el('th', { scope: 'col', text: '#' }),
-        el('th', { scope: 'col', text: 'Player' }),
-        columns.map(([, text]) => el('th', { scope: 'col', text })))),
-      el('tbody', {}, rows.map((row, i) => el('tr', { class: row.uid === hub.state.me?.uid ? 'is-me' : '' },
-        el('td', { text: String(i + 1) }),
-        el('th', { scope: 'row', text: row.uid === hub.state.me?.uid ? `${playerName(row)} (you)` : playerName(row) }),
-        columns.map(([key]) => el('td', { text: String(row[key] ?? 0) })))))));
+    const me = hub.state.me?.uid;
+    const name = (row) => (row.uid === me ? `${playerName(row)} (you)` : playerName(row));
+    const score = (row) => (tab === 'coins' ? `🪙 ${row.coins ?? 0}` : `${row.wins ?? 0} W`);
+    const rest = (row) => (tab === 'coins' ? '' : `${row.losses ?? 0} L · ${row.draws ?? 0} D · 🪙 ${row.coins ?? 0}`);
+    const podium = el('ol', { class: 'lb-podium' }, rows.slice(0, 3).map((row, i) => el('li', { class: `lb-step place-${i + 1}` },
+      el('span', { class: 'lb-medal', 'aria-hidden': 'true', text: ['👑', '🥈', '🥉'][i] }),
+      avatar(row, i ? 48 : 64),
+      el('b', { text: name(row) }),
+      el('span', { class: 'lb-score', text: score(row) }),
+      el('span', { class: 'lb-block', text: String(i + 1) }))));
+    const list = el('ol', { class: 'lb-list', start: '4' }, rows.slice(3).map((row, i) => el('li', { class: row.uid === me ? 'is-me' : '' },
+      el('span', { class: 'lb-rank', text: String(i + 4) }),
+      avatar(row, 32),
+      el('span', { class: 'lb-list-name' }, el('b', { text: name(row) }), el('span', { class: 'lb-small', text: rest(row) })),
+      el('span', { class: 'lb-score', text: score(row) }))));
+    board.replaceChildren(podium, list);
   }
 
   function requestBoard() {
@@ -172,16 +213,8 @@ function mountLobby(host, ctx) {
     else notice.textContent = 'Connecting…';
     retry.hidden = status !== 'unavailable' || hub.disabled;
     content.hidden = !hub.state.me || status === 'unavailable';
-    create.disabled = !ready;
+    creators.forEach((button) => { button.disabled = !ready; });
   }
-
-  gameSelect.addEventListener('change', fillSeats);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    error.textContent = '';
-    creating = hub.send({ t: 'table.new', game: gameSelect.value, seats: Number(seatSelect.value), private: privateBox.checked });
-    if (!creating) error.textContent = 'Not connected. Try again in a moment.';
-  });
 
   offs.push(
     hub.on('status', renderStatus),
@@ -200,12 +233,12 @@ function mountLobby(host, ctx) {
       ctx.go(`#/games/${encodeURIComponent(msg.id)}`);
     }),
     hub.on('error', (msg) => {
-      if (!HUB_ERRORS[msg.code]) return;
+      const text = HUB_ERRORS[msg.code] || (msg.re === 'table.new' ? 'The table could not be made. Try again.' : null);
+      if (!text) return;
       creating = false;
-      error.textContent = HUB_ERRORS[msg.code];
+      error.textContent = text;
     }));
 
-  fillSeats();
   renderStatus();
   renderTables();
   renderBoard();
@@ -228,68 +261,107 @@ function mountTable(host, id) {
   let loading = false;
   let gone = false;
   let finished = false;
+  let celebrated = false;
   let ticker = null;
+  let lingering = null;
+  let cooling = null;
   let invited = new Set();
   let controlsKey = '';
+  let span = { deadline: null, total: 1 };
 
   const title = el('h1', { text: 'Game table' });
-  const notice = el('p', { class: 'muted', role: 'status' });
-  const retry = el('button', { type: 'button', class: 'btn', onclick: () => socket.retry() }, 'Try again');
+  const icon = el('span', { class: 'lb-head-art' });
+  const notice = el('p', { class: 'lb-empty', role: 'status' });
+  const retry = el('button', { type: 'button', class: 'lb-btn', onclick: () => socket.retry() }, 'Try again');
+  const replayLink = el('a', { class: 'lb-btn', href: `#/games/history/${encodeURIComponent(id)}`, hidden: true }, '📜 See the match');
   const error = el('p', { class: 'small', role: 'alert' });
-  const banner = el('div', { class: 'gm-result', role: 'status', hidden: true });
-  const turnLine = el('p', { class: 'gm-turn', role: 'status' });
-  const clock = el('span', { class: 'gm-clock' });
-  const watching = el('p', { class: 'muted small' });
-  const seats = el('ul', { class: 'plain gm-seats', 'aria-label': 'Seats' });
-  const controls = el('div', { class: 'rv-actions' });
+  const banner = el('div', { class: 'lb-result', role: 'status', hidden: true });
+  const turnLine = el('p', { class: 'lb-turn', role: 'status' });
+  const ring = el('span', { class: 'lb-ring', hidden: true });
+  ring.innerHTML = '<svg viewBox="0 0 44 44" aria-hidden="true"><circle class="lb-ring-track" cx="22" cy="22" r="19"/><circle class="lb-ring-left" cx="22" cy="22" r="19" pathLength="100"/></svg>';
+  const ringLeft = ring.querySelector('.lb-ring-left');
+  const ringText = el('b', {});
+  ring.append(ringText);
+  const watching = el('p', { class: 'lb-small' });
+  const seats = el('div', { class: 'lb-seats', 'aria-label': 'Seats', role: 'group' });
+  const controls = el('div', { class: 'lb-actions lb-center' });
   const boardHost = el('div', { class: 'gm-play' });
+  const reactions = el('div', { class: 'lb-reactions', role: 'group', 'aria-label': 'Reactions', hidden: true },
+    REACTIONS.map((reaction) => el('button', {
+      type: 'button',
+      class: 'lb-react',
+      'aria-label': reaction.label,
+      onclick: () => react(reaction.id),
+    }, el('span', { class: 'lb-react-face', 'aria-hidden': 'true' }, reaction.face instanceof Node ? reaction.face.cloneNode(true) : reaction.face), el('span', { text: reaction.label }))));
 
   const search = el('input', { type: 'search', class: 'input', placeholder: 'Name or registration number', 'aria-label': 'Invite a student', autocomplete: 'off' });
-  const results = el('ul', { class: 'plain gm-list' });
-  const inviteNote = el('p', { class: 'muted small', role: 'status' });
-  const invitePanel = el('section', { class: 'gm-section gm-invite', hidden: true },
-    el('h2', { class: 'section-title', text: 'Invite' }), search, results, inviteNote);
+  const results = el('ul', { class: 'lb-found' });
+  const inviteNote = el('p', { class: 'lb-small', role: 'status' });
+  const invitePanel = el('section', { class: 'lb-section lb-invite', hidden: true },
+    el('h2', { text: '💌 Invite' }), search, results, inviteNote);
 
-  const copyNote = el('span', { class: 'muted small', role: 'status' });
   const copy = el('button', {
     type: 'button',
-    class: 'btn',
+    class: 'lb-icon',
+    'aria-label': 'Copy link',
     onclick: async () => {
       try {
         await navigator.clipboard.writeText(location.href);
-        copyNote.textContent = 'Link copied.';
+        copy.textContent = '✅';
+        inviteNote.textContent = 'Link copied.';
       } catch {
-        copyNote.textContent = location.href;
+        error.textContent = location.href;
       }
     },
-  }, 'Copy link');
+  }, '🔗');
 
-  host.append(el('div', { class: 'games gm-table' },
-    el('p', {}, el('a', { class: 'btn btn-quiet', href: '#/games' }, 'All games')),
-    title,
-    el('div', { class: 'live-notice' }, notice, retry),
-    banner,
-    el('div', { class: 'gm-bar' }, turnLine, clock),
-    error, seats, watching, controls, boardHost, invitePanel,
-    el('div', { class: 'rv-actions gm-section' }, copy, copyNote)));
+  const stage = el('div', { class: 'lb-stage' },
+    el('div', { class: 'lb-bar' }, turnLine, ring),
+    seats, watching, controls, boardHost);
+  const root = el('div', { class: 'games lb gm-table' },
+    el('div', { class: 'lb-head' },
+      el('a', { class: 'lb-icon', href: '#/games', 'aria-label': 'All games' }, '←'),
+      icon, title, copy, muteButton()),
+    el('div', { class: 'live-notice' }, notice, retry, replayLink),
+    banner, error, stage, reactions, invitePanel);
+  host.append(root);
 
   const nameOf = (who) => playerName(typeof who === 'number' ? table?.players[who] : who);
+  const isHost = () => !!hub.state.me && hostUid(table.host) === hub.state.me.uid;
 
   function send(obj) {
     error.textContent = '';
     if (!socket.send(obj)) error.textContent = 'Not connected. Try again in a moment.';
   }
 
+  // The server allows one reaction per two seconds, so the bar rests for that long.
+  function react(r) {
+    if (cooling || !socket.send({ t: 'react', r })) return;
+    reactions.classList.add('is-cooling');
+    cooling = setTimeout(() => {
+      cooling = null;
+      reactions.classList.remove('is-cooling');
+    }, 2000);
+  }
+
   function tick() {
-    const left = table?.deadline ? Math.max(0, Math.ceil((table.deadline - Date.now()) / 1000)) : null;
-    if (left == null || table.status !== 'playing') {
-      clock.textContent = '';
-      return;
-    }
-    clock.textContent = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left` : `${left} s left`;
+    const live = table?.status === 'playing' && !!table.deadline;
+    ring.hidden = !live;
+    if (!live) return;
+    const ms = Math.max(0, table.deadline - Date.now());
+    const left = Math.ceil(ms / 1000);
+    ringLeft.style.strokeDashoffset = String(100 - Math.min(100, (ms / span.total) * 100));
+    ringText.textContent = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : String(left);
+    ring.classList.toggle('is-low', left <= 10);
+    ring.setAttribute('aria-label', `${left} seconds left`);
   }
 
   function syncTicker() {
+    if (table?.deadline && table.deadline !== span.deadline) {
+      const phase = table.view?.phase;
+      const usual = (phase === 'toss' || phase === 'choose' ? 30 : TURN_SECONDS[table.game] || 30) * 1000;
+      span = { deadline: table.deadline, total: Math.max(usual, table.deadline - Date.now()) };
+    }
     const needed = table?.status === 'playing' && !!table.deadline && !document.hidden;
     if (needed && !ticker) ticker = setInterval(tick, 1000);
     if (!needed && ticker) {
@@ -299,29 +371,64 @@ function mountTable(host, id) {
     tick();
   }
 
-  function renderSeats() {
-    const items = [];
-    for (let seat = 0; seat < table.seats; seat += 1) {
-      const player = table.players[seat];
-      const turn = table.status === 'playing' && table.turn?.includes(seat);
-      items.push(el('li', { class: turn ? 'gm-seat is-turn' : 'gm-seat' },
-        el('span', { class: 'muted small', text: `Seat ${seat + 1}` }),
-        el('b', { text: player ? `${playerName(player)}${table.you === seat ? ' (you)' : ''}` : 'Empty seat' }),
-        player ? el('span', { class: 'small gm-online', text: player.online ? '● Online' : '○ Away' }) : null,
-        turn ? el('span', { class: 'pill', text: 'Turn' }) : null));
+  function chair(seat) {
+    const player = table.players[seat];
+    if (!player) {
+      return el('div', { class: 'lb-seat is-empty' }, el('span', { class: 'lb-chair', 'aria-hidden': 'true', text: '+' }), el('span', { class: 'lb-small', text: 'Empty' }));
     }
-    seats.replaceChildren(...items);
+    const turn = table.status === 'playing' && table.turn?.includes(seat);
+    const won = table.status === 'finished' && table.result?.winners?.includes(seat);
+    const classes = ['lb-seat', turn && 'is-turn', won && 'is-winner', !player.online && 'is-away', table.you === seat && 'is-me'].filter(Boolean).join(' ');
+    return el('div', { class: classes },
+      avatar(player, 56),
+      el('b', { text: table.you === seat ? 'You' : playerName(player) }),
+      el('span', { class: 'lb-small', text: turn ? 'Turn' : player.online ? '● online' : '○ away' }));
+  }
+
+  function teamColumn(team, seated) {
+    const max = Math.min(4, table.seats - 1);
+    const members = [];
+    for (let seat = 0; seat < table.seats; seat += 1) if (table.players[seat]?.team === team) members.push(seat);
+    const free = table.seats - table.players.filter(Boolean).length;
+    const mine = table.you == null ? null : table.players[table.you]?.team;
+    const waiting = table.status === 'waiting';
+    let action = null;
+    if (waiting && !seated && free > 0 && members.length < max) {
+      action = el('button', { type: 'button', class: 'lb-btn', onclick: () => send({ t: 'sit', team }) }, 'Join');
+    } else if (waiting && seated && mine !== team && members.length < max) {
+      action = el('button', { type: 'button', class: 'lb-btn', onclick: () => send({ t: 'team', team }) }, 'Switch here');
+    }
+    return el('div', { class: `lb-team team-${team}` },
+      el('h2', { text: TEAM_NAMES[team] }),
+      members.map(chair),
+      waiting && free > 0 && members.length < max ? el('span', { class: 'lb-small', text: 'Room for more' }) : null,
+      action);
+  }
+
+  function renderSeats() {
+    // Every board shows its own players, so the seats make room for it once play starts.
+    seats.hidden = table.status !== 'waiting';
+    const teams = table.players.some((player) => player && (player.team === 0 || player.team === 1));
+    seats.classList.toggle('is-teams', teams);
+    if (teams) {
+      const seated = table.you != null;
+      seats.replaceChildren(teamColumn(0, seated), el('span', { class: 'lb-vs-badge', text: 'VS' }), teamColumn(1, seated));
+    } else {
+      seats.replaceChildren(...Array.from({ length: table.seats }, (_, seat) => chair(seat)));
+    }
   }
 
   // Rebuilt only when the available actions change, so a pending "Confirm resign" survives state updates.
   function renderControls() {
     const seated = table.you != null;
     const waiting = table.status === 'waiting';
-    const isHost = !!hub.state.me && hostUid(table.host) === hub.state.me.uid;
-    const min = GAMES[table.game]?.min || 2;
+    const players = table.players.filter(Boolean);
+    const min = META[table.game]?.min || 2;
+    const teams = players.some((p) => p.team === 0 || p.team === 1);
     const wanted = {
-      sit: waiting && !seated && table.players.filter(Boolean).length < table.seats,
-      start: waiting && seated && isHost && table.players.filter(Boolean).length >= min,
+      sit: waiting && !seated && !teams && players.length < table.seats,
+      start: waiting && seated && isHost() && players.length >= min,
+      lopsided: teams && !(players.some((p) => p.team === 0) && players.some((p) => p.team === 1)),
       leave: waiting && seated,
       resign: table.status === 'playing' && seated,
     };
@@ -329,27 +436,39 @@ function mountTable(host, id) {
     if (key === controlsKey) return;
     controlsKey = key;
     controls.replaceChildren();
-    if (wanted.sit) controls.append(el('button', { type: 'button', class: 'btn btn-primary', onclick: () => send({ t: 'sit' }) }, 'Sit'));
-    if (wanted.start) controls.append(el('button', { type: 'button', class: 'btn btn-primary', onclick: () => send({ t: 'start' }) }, 'Start'));
-    if (wanted.leave) controls.append(el('button', { type: 'button', class: 'btn', onclick: () => send({ t: 'leave' }) }, 'Leave'));
-    if (wanted.resign) controls.append(confirmButton('Resign', 'Confirm resign', () => send({ t: 'resign' })));
+    if (wanted.sit) controls.append(el('button', { type: 'button', class: 'lb-btn is-big', onclick: () => send({ t: 'sit' }) }, '🪑 Sit'));
+    if (wanted.start) controls.append(el('button', { type: 'button', class: 'lb-btn is-big', disabled: wanted.lopsided, onclick: () => send({ t: 'start' }) }, '🚀 Start'));
+    if (wanted.start && wanted.lopsided) controls.append(el('span', { class: 'lb-small', text: 'Both sides need a player.' }));
+    if (wanted.leave) controls.append(el('button', { type: 'button', class: 'lb-btn is-plain', onclick: () => send({ t: 'leave' }) }, 'Leave'));
+    if (wanted.resign) controls.append(confirmButton('🏳️ Resign', 'Confirm resign', () => send({ t: 'resign' }), 'lb-btn is-plain'));
+  }
+
+  function outcome(result) {
+    const winners = result.winners || [];
+    if (result.draw) return { text: 'Draw!', word: 'DEAD HEAT', tone: 'gold', meme: 'bro' };
+    if (table.you != null && winners.includes(table.you)) return { text: 'You won! 🎉', word: 'HUGE W', tone: 'good', meme: 'clutch' };
+    const names = winners.map(nameOf).join(' & ');
+    const text = names ? `${names} won` : 'Game over';
+    if (table.you != null && names) return { text, word: 'BIG L', tone: 'bad', meme: 'rip' };
+    return { text, word: 'GG', tone: 'gold', meme: 'gg' };
   }
 
   function renderResult() {
     const result = table.status === 'finished' ? table.result : null;
     banner.hidden = !result;
-    if (!result) return;
-    const winners = (result.winners || []).map((seat) => (seat === table.you ? 'You' : nameOf(seat)));
-    let text = 'Game over.';
-    if (result.draw) text = 'The game is a draw.';
-    else if (winners.length) text = `${winners.join(' and ')} won.`;
-    const reason = result.reason ? ` (${String(result.reason).replace(/_/g, ' ')})` : '';
-    banner.replaceChildren(el('b', { text: text + reason }), el('a', { class: 'btn btn-primary', href: '#/games' }, 'Back to the lobby'));
-  }
-
-  function renderInvite() {
-    const isHost = !!hub.state.me && hostUid(table.host) === hub.state.me.uid;
-    invitePanel.hidden = table.status !== 'waiting' || (table.you == null && !isHost);
+    if (!result || celebrated) return;
+    celebrated = true;
+    const end = outcome(result);
+    banner.replaceChildren(
+      sticker(end.meme),
+      el('div', {},
+        el('h2', { text: end.text }),
+        result.reason ? el('p', { class: 'lb-small', text: String(result.reason).replace(/_/g, ' ') }) : null),
+      el('div', { class: 'lb-actions' },
+        el('a', { class: 'lb-btn', href: '#/games' }, 'Play again'),
+        el('a', { class: 'lb-btn is-plain', href: `#/games/history/${encodeURIComponent(id)}` }, '📜 Match')));
+    // Each board plays the win or lose sound and confetti itself; chess and ludo also stamp the result.
+    if (!['chess', 'ludo'].includes(table.game)) stamp(stage, end.word, end.tone);
   }
 
   function renderResults() {
@@ -359,11 +478,11 @@ function mountTable(host, id) {
     const found = store.people
       .filter((p) => p.kind === 'student' && (p.name.toLowerCase().includes(q) || String(p.reg_no || p.id).toLowerCase().includes(q)))
       .slice(0, 8);
-    if (!found.length) results.append(el('li', { class: 'muted', text: 'No student matches.' }));
+    if (!found.length) results.append(el('li', { class: 'lb-small', text: 'No student matches.' }));
     for (const person of found) {
       const button = el('button', {
         type: 'button',
-        class: 'btn',
+        class: 'lb-btn',
         disabled: invited.has(person.id),
         onclick: () => {
           if (!hub.send({ t: 'invite', table: id, pid: person.id })) {
@@ -376,10 +495,9 @@ function mountTable(host, id) {
           inviteNote.textContent = `Invite sent to ${person.name}.`;
         },
       }, invited.has(person.id) ? 'Invited' : 'Invite');
-      results.append(el('li', { class: 'gm-row' },
-        el('div', { class: 'row-main' },
-          el('span', { class: 'row-name', text: person.name }),
-          person.reg_no ? el('span', { class: 'muted small', text: `Reg ${person.reg_no}` }) : null),
+      results.append(el('li', {},
+        avatar({ pid: person.id }, 36),
+        el('span', { class: 'lb-list-name' }, el('b', { text: person.name }), person.reg_no ? el('span', { class: 'lb-small', text: `Reg ${person.reg_no}` }) : null),
         button));
     }
   }
@@ -390,10 +508,10 @@ function mountTable(host, id) {
       renderer.update(table);
       return;
     }
-    if (loading || !GAMES[table.game]) return;
+    if (loading || !LOAD[table.game]) return;
     loading = true;
     try {
-      const module = await GAMES[table.game].load();
+      const module = await LOAD[table.game]();
       if (gone) return;
       renderer = module.mount(boardHost, { send: (move) => send({ t: 'move', move }), nameOf });
       renderer.update(table);
@@ -405,20 +523,36 @@ function mountTable(host, id) {
   }
 
   function render() {
-    title.textContent = gameName(table.game);
+    if (title.textContent !== gameName(table.game)) {
+      title.textContent = gameName(table.game);
+      icon.replaceChildren(art(table.game, 'lb-mini-art'));
+      root.classList.add(`lb-on-${table.game}`);
+    }
     const current = table.turn || [];
-    if (table.status === 'waiting') turnLine.textContent = 'Waiting for players.';
-    else if (table.status !== 'playing') turnLine.textContent = 'Finished.';
-    else if (table.you != null && current.includes(table.you)) turnLine.textContent = 'Your turn.';
-    else turnLine.textContent = `Waiting for ${current.map(nameOf).join(' and ')}.`;
+    const mine = table.status === 'playing' && table.you != null && current.includes(table.you);
+    if (table.status === 'waiting') turnLine.textContent = '⏳ Waiting for players';
+    else if (table.status !== 'playing') turnLine.textContent = '🏁 Finished';
+    else if (mine) turnLine.textContent = '⚡ Your turn!';
+    else turnLine.textContent = `🤔 ${current.map(nameOf).join(' & ')}`;
+    root.classList.toggle('is-my-turn', mine);
     const count = Number(table.spectators) || 0;
-    watching.textContent = `${table.you == null ? 'Watching. ' : ''}${count} ${count === 1 ? 'spectator' : 'spectators'}`;
+    watching.textContent = `${table.you == null ? 'You are watching · ' : ''}👀 ${count}`;
+    reactions.hidden = false;
     renderSeats();
     renderControls();
     renderResult();
-    renderInvite();
+    invitePanel.hidden = table.status !== 'waiting' || (table.you == null && !isHost());
     syncTicker();
     renderBoard();
+  }
+
+  // A finished table stays open briefly for the GG reactions, then its socket is closed to save requests.
+  function linger() {
+    finished = true;
+    lingering ||= setTimeout(() => {
+      socket.close();
+      reactions.hidden = true;
+    }, FINISHED_LINGER_MS);
   }
 
   function onMessage(msg) {
@@ -427,26 +561,28 @@ function mountTable(host, id) {
       error.textContent = '';
       if (table.you != null && hub.state.invites.some((invite) => invite.id === id)) hub.dismissInvite(id);
       render();
-      // A finished table never changes again, so its socket is closed to save requests.
-      if (table.status === 'finished') {
-        finished = true;
-        socket.close();
-      }
+      if (table.status === 'finished') linger();
+    } else if (msg.t === 'react') {
+      flyReaction(stage, msg.r, playerName(msg.by));
     } else if (msg.t === 'error') {
       error.textContent = TABLE_ERRORS[msg.code] || TABLE_ERRORS.bad_message;
     }
   }
 
   function onStatus(status) {
+    replayLink.hidden = true;
     if (finished) {
       notice.textContent = '';
       retry.hidden = true;
+      if (status !== 'open') reactions.hidden = true;
       return;
     }
     if (status === 'open') notice.textContent = '';
     else if (status === 'private') notice.textContent = 'This table is private.';
-    else if (status === 'unavailable') notice.textContent = 'This table could not be opened. It may have ended, or games are not switched on yet.';
-    else notice.textContent = table ? 'Reconnecting…' : 'Connecting…';
+    else if (status === 'unavailable') {
+      notice.textContent = 'This table could not be opened. It may have ended, or games are not switched on yet.';
+      replayLink.hidden = hub.disabled;
+    } else notice.textContent = table ? 'Reconnecting…' : 'Connecting…';
     retry.hidden = status !== 'unavailable' || hub.disabled;
   }
 
@@ -473,6 +609,8 @@ function mountTable(host, id) {
     unmount() {
       gone = true;
       clearInterval(ticker);
+      clearTimeout(lingering);
+      clearTimeout(cooling);
       document.removeEventListener('visibilitychange', onVisible);
       offs.forEach((off) => off());
       socket.close();

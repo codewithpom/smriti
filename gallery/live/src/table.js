@@ -6,8 +6,14 @@ const CLEANUP_MS = 10 * 60 * 1000;
 const MAX_MISSES = 3;
 const RANKED_MOVES = 4;
 const MAX_INVITED = 50;
+const MAX_SIDE = 4;
+const DATA_VERSION = 2;
+const REACTIONS = new Set(['gg', 'bro', 'clutch', 'duck', 'rip', 'fire', 'lol', 'sus']);
+const REACT_MS = 2000;
+// Toss phases are decided for an absent seat and never count towards a forfeit.
+const TOSS_PHASES = new Set(['toss', 'choose']);
 
-const asPlayer = ({ uid, pid, label }) => ({ uid, pid, label });
+const asPlayer = ({ uid, pid, label, team }) => ({ uid, pid, label, ...(team === undefined ? {} : { team }) });
 const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 
 // A float in [0, 1).
@@ -15,20 +21,34 @@ function rng() {
   return crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
 }
 
+const turnMs = (engine, state) => engine.turnMsFor?.(state) ?? engine.turnMs;
+
 export class Table {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
     this.data = undefined;
+    this.reacted = new Map(); // uid -> time of the last reaction; never stored
     autoPong(ctx);
   }
 
   async load() {
     if (this.data === undefined) {
       const stored = await this.ctx.storage.get('state');
-      if (this.data === undefined) this.data = stored ?? null;
+      if (this.data === undefined) {
+        if (stored && stored.v !== DATA_VERSION) await this.discard(stored);
+        else this.data = stored ?? null;
+      }
     }
     return this.data;
+  }
+
+  // A table stored by an older version cannot be played on.
+  async discard(stored) {
+    this.data = null;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    await this.notifyHub('/table-update', { id: stored.id, status: 'finished', players: [] });
   }
 
   save() {
@@ -59,13 +79,16 @@ export class Table {
     if (this.data) return reply({ ok: false, error: 'exists' }, 409);
     const { id, game, seats, host } = body ?? {};
     if (!Object.hasOwn(GAMES, game) || !Number.isInteger(seats) || !host?.uid) return reply({ ok: false, error: 'bad_message' }, 400);
+    const team = GAMES[game].teams ? { team: 0 } : {};
     this.data = {
+      v: DATA_VERSION,
       id,
       game,
       seats,
       private: Boolean(body.private),
-      host: asPlayer(host),
-      players: [asPlayer(host)],
+      host: asPlayer({ ...host, team: undefined }),
+      players: [asPlayer({ ...host, ...team })],
+      options: body.options ?? {},
       invited: [],
       status: 'waiting',
       state: null,
@@ -135,6 +158,21 @@ export class Table {
       .filter(({ user }) => user && !user.refused);
   }
 
+  // The team a new or switching player gets; null when the asked (or every) side is full.
+  side(wanted, self = null) {
+    const size = [0, 0];
+    this.data.players.forEach((player, seat) => {
+      if (seat !== self) size[player.team] += 1;
+    });
+    const team = wanted ?? (size[1] < size[0] ? 1 : 0);
+    return size[team] < Math.min(MAX_SIDE, this.data.seats - 1) ? team : null;
+  }
+
+  sidesReady() {
+    if (!GAMES[this.data.game].teams) return true;
+    return [0, 1].every((team) => this.data.players.some((player) => player.team === team));
+  }
+
   turn() {
     if (this.data.status !== 'playing') return [];
     return GAMES[this.data.game].turn(this.data.state);
@@ -154,6 +192,7 @@ export class Table {
       status: data.status,
       private: data.private,
       host: data.host,
+      options: data.options,
       players: data.players.map((player) => ({ ...player, online: online.has(player.uid) })),
       you,
       view: data.state ? engine.view(data.state, you) : null,
@@ -192,7 +231,9 @@ export class Table {
   // Returns an error code, or nothing when the message was accepted.
   handle(user, input) {
     switch (input.t) {
-      case 'sit': return this.sit(user);
+      case 'sit': return this.sit(user, input.team);
+      case 'team': return this.team(user, input.team);
+      case 'react': return this.react(user, input.r);
       case 'leave': return this.leave(user);
       case 'start': return this.start(user);
       case 'move': return this.move(user, input.move);
@@ -232,9 +273,12 @@ export class Table {
     return this.notifyHub('/table-update', { id, status, players });
   }
 
-  async seat(user) {
-    this.data.players.push(asPlayer(user));
-    if (this.data.players.length >= this.data.seats) {
+  async seat(user, wanted) {
+    const player = asPlayer({ ...user, team: undefined });
+    // A full side only refuses someone who asked for it; a returning host takes whatever is free.
+    if (GAMES[this.data.game].teams) player.team = this.side(wanted) ?? this.side();
+    this.data.players.push(player);
+    if (this.data.players.length >= this.data.seats && this.sidesReady()) {
       await this.begin();
       return;
     }
@@ -243,11 +287,38 @@ export class Table {
     await this.updateLobby();
   }
 
-  sit(user) {
+  sit(user, team) {
+    const { teams } = GAMES[this.data.game];
+    if (teams && team !== undefined && team !== 0 && team !== 1) return 'bad_message';
     if (this.seatOf(user.uid) !== null) return undefined;
     if (this.data.status !== 'waiting' || this.data.players.length >= this.data.seats) return 'full';
     if (!this.allowed(user)) return 'private';
-    return this.seat(user);
+    if (teams && this.side(team) === null) return 'team_full';
+    return this.seat(user, team);
+  }
+
+  async team(user, team) {
+    if (!GAMES[this.data.game].teams || (team !== 0 && team !== 1)) return 'bad_message';
+    const seat = this.seatOf(user.uid);
+    if (seat === null) return 'not_seated';
+    if (this.data.status !== 'waiting') return 'illegal';
+    const player = this.data.players[seat];
+    if (player.team === team) return undefined;
+    if (this.side(team, seat) === null) return 'team_full';
+    player.team = team;
+    await this.save();
+    this.broadcast();
+    await this.updateLobby();
+  }
+
+  // Open to everyone connected; nothing is stored.
+  react(user, r) {
+    if (!REACTIONS.has(r)) return 'bad_message';
+    const now = Date.now();
+    if (now - (this.reacted.get(user.uid) ?? -REACT_MS) < REACT_MS) return undefined;
+    this.reacted.set(user.uid, now);
+    const value = { t: 'react', r, seat: this.seatOf(user.uid), by: asPlayer({ ...user, team: undefined }) };
+    for (const { ws } of this.sockets()) send(ws, value);
   }
 
   async leave(user) {
@@ -263,15 +334,18 @@ export class Table {
   start(user) {
     if (this.data.host.uid !== user.uid) return 'not_host';
     if (this.data.status !== 'waiting' || this.data.players.length < GAMES[this.data.game].min) return 'illegal';
+    if (!this.sidesReady()) return 'team_empty';
     return this.begin();
   }
 
   async begin() {
     const data = this.data;
-    data.state = GAMES[data.game].create(data.players.length, rng);
+    const engine = GAMES[data.game];
+    const options = engine.teams ? { ...data.options, teams: data.players.map((player) => player.team) } : data.options;
+    data.state = engine.create(data.players.length, rng, options);
     data.status = 'playing';
     data.misses = data.players.map(() => 0);
-    data.deadline = Date.now() + GAMES[data.game].turnMs;
+    data.deadline = Date.now() + turnMs(engine, data.state);
     await this.save();
     await this.ctx.storage.setAlarm(data.deadline);
     this.broadcast();
@@ -293,7 +367,7 @@ export class Table {
     const turn = engine.turn(data.state);
     // When seats act at the same time, the first one to act does not restart the other's clock.
     const restart = !(turn.length < previous.length && turn.every((seat) => previous.includes(seat)));
-    if (restart) data.deadline = Date.now() + engine.turnMs;
+    if (restart) data.deadline = Date.now() + turnMs(engine, data.state);
     await this.save();
     if (restart) await this.ctx.storage.setAlarm(data.deadline);
     this.broadcast();
@@ -302,7 +376,7 @@ export class Table {
   end(winners, draw, reason) {
     this.data.status = 'finished';
     this.data.deadline = null;
-    this.data.result = { winners, draw: Boolean(draw), reason };
+    this.data.result = { winners: winners.filter((seat) => !this.data.dropped.includes(seat)), draw: Boolean(draw), reason };
   }
 
   async finish() {
@@ -310,6 +384,7 @@ export class Table {
     const { winners, draw, reason } = data.result;
     const abandoned = data.abandoned || reason === 'resign' || reason === 'timeout' || reason === 'forfeit';
     data.cleanupAt = Date.now() + CLEANUP_MS;
+    const record = GAMES[data.game].record?.(data.state);
     await this.save();
     // Replaces the turn alarm with the one that deletes the storage.
     await this.ctx.storage.setAlarm(data.cleanupAt);
@@ -322,6 +397,11 @@ export class Table {
       winners: winners.map((seat) => data.players[seat].uid),
       draw,
       ranked: !abandoned || data.moves >= RANKED_MOVES,
+      reason,
+      private: data.private,
+      played: data.moves,
+      summary: record?.summary ?? '',
+      details: record?.details ?? null,
     });
   }
 
@@ -331,8 +411,13 @@ export class Table {
     const active = data.players.map((_, index) => index).filter((index) => !data.dropped.includes(index));
     data.abandoned = true;
     data.events = [];
-    if (active.length <= 2) {
-      this.end(active.filter((index) => index !== seat), false, reason);
+    const engine = GAMES[data.game];
+    const others = active.filter((index) => index !== seat);
+    const team = data.players[seat].team;
+    // Play goes on while the side (or, without teams, more than one other player) is still there.
+    const goesOn = engine.teams ? others.some((index) => data.players[index].team === team) : others.length > 1;
+    if (!goesOn) {
+      this.end(engine.teams ? others.filter((index) => data.players[index].team !== team) : others, false, reason);
       return;
     }
     data.state = GAMES[data.game].drop(data.state, seat);
@@ -355,7 +440,7 @@ export class Table {
     }
     data.state = next.state;
     data.events = next.events ?? [];
-    data.moves += 1;
+    if (!next.setup) data.moves += 1;
     data.misses[seat] = 0;
     await this.advance(previous);
   }
@@ -395,7 +480,7 @@ export class Table {
     for (const seat of engine.turn(data.state)) {
       if (data.status !== 'playing') break;
       if (!engine.turn(data.state).includes(seat)) continue;
-      data.misses[seat] += 1;
+      if (!TOSS_PHASES.has(engine.view(data.state, null)?.phase)) data.misses[seat] += 1;
       const next = data.misses[seat] >= MAX_MISSES ? null : engine.timeout(data.state, seat, rng);
       if (next === null) this.forfeit(seat, 'timeout');
       else data.state = next;

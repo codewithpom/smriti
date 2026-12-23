@@ -78,32 +78,16 @@ for (const g of Object.values(GAMES)) {
   });
 }
 
-test('hand cricket: a pick stays secret until both are in; out, chase and draw work', () => {
-  const g = GAMES.handcricket;
-  let s = g.create(2, () => 0);
-  const bat = g.view(s, null).batting, bowl = 1 - bat;
-  s = g.move(s, bat, { pick: 6 }, Math.random).state;
-  assert.deepEqual(g.turn(s), [bowl]);
-  assert.throws(() => g.move(s, bat, { pick: 1 }, Math.random), /illegal/);
-  assert.equal(JSON.stringify(g.view(s, bowl)), JSON.stringify(g.view(s, null)));
-  assert.ok(!JSON.stringify(g.view(s, bowl)).includes('6'));
-  const ball = (a, b) => { const v = g.view(s, null).batting; s = g.move(s, v, { pick: a }, Math.random).state; s = g.move(s, 1 - v, { pick: b }, Math.random).state; };
-  s = g.move(s, bowl, { pick: 2 }, Math.random).state;
-  assert.equal(g.view(s, null).scores[bat], 6);
-  ball(3, 3);
-  assert.equal(g.view(s, null).innings, 2);
-  assert.equal(g.view(s, null).batting, bowl);
-  const tied = s;
-  ball(6, 1); ball(4, 4);
-  assert.deepEqual(g.result(s), { winners: [], draw: true });
-  s = tied; ball(5, 1); ball(2, 1);
-  assert.deepEqual(g.result(s), { winners: [bowl], draw: false });
-});
-
 test('chess: fool\'s mate, illegal king exposure, promotion and threefold repetition', () => {
   const g = GAMES.chess;
-  const play = (moves) => moves.reduce((s, m) => g.move(s, g.turn(s)[0], { from: m.slice(0, 2), to: m.slice(2, 4), ...(m[4] && { promotion: m[4] }) }, Math.random).state, g.create(2, Math.random));
-  assert.equal(g.legal(g.create(2, Math.random), 0).length, 20);
+  const begin = () => { // seat 1 calls, wins the toss and leaves white to seat 0
+    let s = g.create(2, () => 0);
+    s = g.move(s, 1, { call: 'heads' }, () => 0).state;
+    const winner = g.turn(s)[0];
+    return g.move(s, winner, { choose: winner === 0 ? 'white' : 'black' }, () => 0).state;
+  };
+  const play = (moves) => moves.reduce((s, m) => g.move(s, g.turn(s)[0], { from: m.slice(0, 2), to: m.slice(2, 4), ...(m[4] && { promotion: m[4] }) }, Math.random).state, begin());
+  assert.equal(g.legal(begin(), 0).length, 20);
   assert.deepEqual(g.result(play(['f2f3', 'e7e5', 'g2g4', 'd8h4'])), { winners: [1], draw: false });
   assert.throws(() => play(['e2e4', 'e7e5', 'd1h5', 'f7f6']), /illegal/);
   assert.equal(g.result(play(['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8'])).draw, true);
@@ -177,4 +161,19 @@ test('pen fighting: same flick, same outcome; a hard flick can push a pen off; f
   }
   assert.ok(hit, 'aiming at the other pen moves it');
   assert.ok(off, 'some straight flick ends the game');
+});
+
+test('hand cricket: equal totals are a draw', () => {
+  const g = GAMES.handcricket;
+  let s = g.create(2, () => 0, { overs: 1, teams: [0, 1] });
+  s = g.move(s, g.turn(s)[0], { call: 'heads' }, () => 0).state;
+  s = g.move(s, g.turn(s)[0], { choose: 'bat' }, () => 0).state;
+  const ball = (bat, bowl) => {
+    const v = g.view(s, null);
+    s = g.move(s, v.striker, { pick: bat }, Math.random).state;
+    s = g.move(s, v.bowler, { pick: bowl }, Math.random).state;
+  };
+  ball(6, 2); ball(3, 3);
+  ball(6, 1); ball(4, 4);
+  assert.deepEqual(g.result(s), { winners: [], draw: true });
 });

@@ -1,0 +1,774 @@
+/* Arcade look for the lobby, the table page and match history. Shared --g-* colours come from arcade.css. */
+.games.lb {
+  --lb-pink: var(--g-pink, #ff4f9a);
+  --lb-sun: var(--g-sun, #ffd23f);
+  --lb-sky: var(--g-sky, #3ec1f3);
+  --lb-lime: var(--g-lime, #9be15d);
+  --lb-grape: var(--g-grape, #8b5cf6);
+  --lb-card: var(--g-card, var(--surface));
+  --lb-ink: #16132b; /* text on the bright fills, the same in both themes */
+  max-width: 960px;
+}
+.lb [hidden] {
+  display: none !important;
+}
+:where(.lb) h2 {
+  margin: 0;
+  font: 800 18px/1.2 var(--font-ui);
+}
+:where(.lb) p {
+  margin: 0;
+}
+.lb-small {
+  font-size: var(--fs-small);
+  opacity: 0.8;
+}
+.lb-empty {
+  font-weight: 600;
+  color: var(--muted);
+}
+.lb-empty:empty {
+  display: none;
+}
+
+.lb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.lb-head h1 {
+  flex: 1;
+  min-width: 0;
+  font: 900 clamp(26px, 7vw, 40px)/1.1 var(--font-ui);
+  letter-spacing: -0.02em;
+}
+.lb-head-art svg {
+  width: 44px;
+  height: 44px;
+}
+
+.lb-btn,
+.lb-icon,
+.lb-chip,
+.lb-toggle,
+.lb-react {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  font: 800 14px/1.2 var(--font-ui);
+  border: 2px solid var(--lb-ink);
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--lb-ink);
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.lb-btn {
+  padding: 0 18px;
+  border-radius: 999px;
+  background: var(--lb-sun);
+  color: var(--lb-ink);
+}
+.lb-btn.is-plain {
+  background: #fff;
+}
+.lb-btn.is-big {
+  min-height: 56px;
+  padding: 0 32px;
+  font-size: 18px;
+  background: var(--lb-lime);
+}
+.lb-icon {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--lb-ink);
+  font-size: 18px;
+}
+.lb :is(.lb-btn, .lb-icon, .lb-chip, .lb-toggle, .lb-react):active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--lb-ink);
+}
+.lb :is(.lb-btn, .lb-icon, .lb-toggle, .lb-react, .lb-play):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.lb :is([class^="lb-"], .lb-options input, .lb-switch input):focus-visible {
+  outline: 3px solid var(--lb-grape);
+  outline-offset: 3px;
+}
+.lb-center {
+  display: flex;
+  justify-content: center;
+  margin: 12px 0;
+}
+.lb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.lb-section {
+  margin-top: 28px;
+}
+.lb-section > h2 {
+  margin-bottom: 12px;
+}
+
+/* per game colour, used by cards everywhere */
+.lb-handcricket { --lb-a: #9be15d; --lb-b: #2ee6c5; }
+.lb-chess { --lb-a: #c4a7ff; --lb-b: #8ec5ff; }
+.lb-ludo { --lb-a: #ffd23f; --lb-b: #ff9a3c; }
+.lb-uno { --lb-a: #ff9ac1; --lb-b: #ff7a6b; }
+.lb-penfight { --lb-a: #7fdbff; --lb-b: #5aa9ff; }
+
+/* game picker */
+.lb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+.lb-game {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 3px solid var(--lb-ink);
+  border-radius: 22px;
+  background: linear-gradient(145deg, var(--lb-a), var(--lb-b));
+  color: var(--lb-ink);
+  box-shadow: 0 6px 0 var(--lb-ink);
+}
+.lb-play {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+.lb-play .gm-art {
+  width: 120px;
+  height: 120px;
+  transition: transform 0.25s cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+.lb-play:hover:not(:disabled) .gm-art,
+.lb-play:focus-visible .gm-art {
+  transform: scale(1.15) rotate(-8deg);
+}
+.lb-game-name {
+  font-size: 22px;
+  font-weight: 900;
+}
+.lb-go {
+  padding: 8px 22px;
+  border-radius: 999px;
+  background: var(--lb-ink);
+  color: #fff;
+  font-weight: 800;
+}
+.lb-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: auto;
+  padding: 0 14px 14px;
+}
+.lb-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lb-toggle {
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--lb-ink);
+}
+.lb .lb-toggle[aria-pressed="true"] {
+  background: var(--lb-ink);
+  color: #fff;
+}
+.lb-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.lb-switch input {
+  appearance: none;
+  position: relative;
+  width: 50px;
+  height: 28px;
+  margin: 0;
+  border: 2px solid var(--lb-ink);
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+}
+.lb-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--lb-ink);
+  transition: left 0.15s;
+}
+.lb-switch input:checked {
+  background: var(--lb-lime);
+}
+.lb-switch input:checked::after {
+  left: 24px;
+}
+
+/* faces */
+.lb-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lb-face {
+  display: grid;
+  justify-items: center;
+  width: 56px;
+}
+.lb-face > :first-child {
+  border-radius: 50%;
+}
+.lb-face.team-0 > :first-child { outline: 3px solid var(--lb-pink); }
+.lb-face.team-1 > :first-child { outline: 3px solid var(--lb-sky); }
+.lb-face.is-winner > :first-child { box-shadow: 0 0 0 6px var(--lb-sun); }
+.lb-face-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lb-chair {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 2px dashed currentColor;
+  border-radius: 50%;
+  font-weight: 800;
+  opacity: 0.5;
+}
+
+/* lobby table cards */
+.lb-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+}
+.lb-table-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 14px;
+  border: 2px solid var(--control);
+  border-top: 8px solid var(--lb-b);
+  border-radius: 18px;
+  background: var(--lb-card);
+  animation: lb-in 0.35s both;
+}
+.lb-table-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lb-table-top div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.lb-mini-art,
+.lb-chip-art {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--lb-b, #ffd23f);
+}
+.lb-chip-art {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #ffd23f;
+}
+.lb-live {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #e5243b;
+  color: #fff;
+  font: 800 11px/1.6 var(--font-ui);
+  animation: lb-pulse 1.4s infinite;
+}
+.lb-table-card .lb-btn {
+  flex: 1;
+}
+
+/* leaderboard */
+.lb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.lb-chip {
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--lb-card);
+  color: var(--text);
+  border-color: var(--control);
+  box-shadow: none;
+}
+.lb .lb-chip[aria-pressed="true"] {
+  border-color: var(--lb-ink);
+  background: var(--lb-pink);
+  color: var(--lb-ink);
+}
+.lb-podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.lb-step {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: lb-in 0.5s both;
+}
+.lb-step.place-1 { grid-column: 2; grid-row: 1; }
+.lb-step.place-2 { grid-column: 1; grid-row: 1; animation-delay: 0.1s; }
+.lb-step.place-3 { grid-column: 3; grid-row: 1; animation-delay: 0.2s; }
+.lb-medal {
+  font-size: 24px;
+}
+.lb-block {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  border: 2px solid var(--lb-ink);
+  border-radius: 12px 12px 0 0;
+  background: var(--lb-sky);
+  color: var(--lb-ink);
+  font: 900 22px var(--font-ui);
+}
+.place-1 .lb-block { height: 76px; background: var(--lb-sun); }
+.place-3 .lb-block { height: 30px; background: var(--lb-pink); }
+.lb-score {
+  font-weight: 800;
+}
+.lb-list,
+.lb-found {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.lb-list li,
+.lb-found li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--lb-card);
+  border: 2px solid var(--border);
+}
+.lb-list li.is-me {
+  border-color: var(--lb-pink);
+}
+.lb-rank {
+  width: 24px;
+  font-weight: 800;
+}
+.lb-list-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* table page */
+.lb-on-handcricket { --lb-a: #9be15d; }
+.lb-on-chess { --lb-a: #c4a7ff; }
+.lb-on-ludo { --lb-a: #ffd23f; }
+.lb-on-uno { --lb-a: #ff9ac1; }
+.lb-on-penfight { --lb-a: #7fdbff; }
+.lb-stage {
+  position: relative;
+  min-width: 0;
+}
+.lb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 64px;
+  padding: 6px 8px 6px 18px;
+  border: 3px solid var(--lb-ink);
+  border-radius: 999px;
+  background: var(--lb-a, #ffd23f);
+  color: var(--lb-ink);
+}
+.lb-turn {
+  font-size: 18px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+.is-my-turn .lb-bar {
+  animation: lb-glow 1.2s infinite;
+}
+.lb-ring {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+}
+.lb-ring > * {
+  grid-area: 1 / 1;
+}
+.lb-ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.lb-ring circle {
+  fill: #fff;
+  stroke-width: 5;
+}
+.lb-ring-track {
+  stroke: rgb(22 19 43 / 0.15);
+}
+.lb .lb-ring .lb-ring-left {
+  fill: none;
+  stroke: var(--lb-ink);
+  stroke-dasharray: 100;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1s linear;
+}
+.lb .lb-ring.is-low .lb-ring-left {
+  stroke: #e5243b;
+}
+.lb-ring.is-low {
+  animation: lb-pulse 1s infinite;
+}
+.lb-seats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 16px 0 6px;
+}
+.lb-seats.is-teams {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+}
+.lb-team {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 8px;
+  padding: 12px 6px;
+  border: 3px solid var(--lb-pink);
+  border-radius: 20px;
+  background: var(--lb-card);
+}
+.lb-team.team-1 {
+  border-color: var(--lb-sky);
+}
+.lb-vs-badge {
+  align-self: center;
+  font: 900 italic 24px var(--font-ui);
+  color: var(--lb-grape);
+}
+.lb-seat {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 104px;
+  padding: 10px 4px;
+  border: 3px solid transparent;
+  border-radius: 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: lb-in 0.3s both;
+}
+.lb-seat.is-turn {
+  border-color: var(--lb-sun);
+  animation: lb-glow 1.2s infinite;
+}
+.lb-seat.is-winner {
+  border-color: var(--lb-sun);
+  background: rgb(255 210 63 / 0.25);
+}
+.lb-seat.is-away > :first-child {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.lb-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 18px;
+  text-align: center;
+  border: 3px solid var(--lb-ink);
+  border-radius: 22px;
+  background: linear-gradient(135deg, #ffd23f, #ff9ac1);
+  color: var(--lb-ink);
+  animation: lb-pop 0.5s cubic-bezier(0.3, 1.8, 0.5, 1) both;
+}
+.lb-result h2 {
+  font-size: 26px;
+}
+.lb-reactions {
+  position: sticky;
+  bottom: 8px;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 14px;
+  padding: 8px;
+  border: 2px solid var(--control);
+  border-radius: 18px;
+  background: var(--lb-card);
+}
+@media (min-width: 640px) {
+  .lb-reactions {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+.lb-react {
+  flex-direction: column;
+  gap: 0;
+  padding: 2px;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--lb-ink);
+  font-size: 11px;
+}
+.lb-react-face {
+  font-size: 20px;
+}
+.lb-reactions.is-cooling .lb-react {
+  opacity: 0.45;
+}
+.lb-invite .input {
+  width: 100%;
+}
+@media (max-width: 639px) {
+  .lb-reactions {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+}
+
+/* history */
+.lb-history,
+.lb-detail {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+}
+.lb-match {
+  display: flex;
+  gap: 14px;
+  padding: 12px;
+  border: 2px solid var(--control);
+  border-radius: 18px;
+  background: var(--lb-card);
+  color: var(--text);
+  text-decoration: none;
+  animation: lb-in 0.3s both;
+}
+.lb-match-art {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 72px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, var(--lb-a), var(--lb-b));
+}
+.lb-match-art svg {
+  width: 60px;
+  height: 60px;
+}
+.lb-match-main {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lb-match-win {
+  font-size: 17px;
+}
+.lb-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border: 3px solid var(--lb-ink);
+  border-radius: 22px;
+  background: linear-gradient(145deg, var(--lb-a), var(--lb-b));
+  color: var(--lb-ink);
+}
+.lb-hero > svg {
+  width: 88px;
+  height: 88px;
+}
+.lb-hero > div {
+  flex: 1 1 180px;
+}
+.lb-mvp {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 3px solid #f2b500;
+  border-radius: 18px;
+  background: var(--lb-card);
+}
+.lb-mvp div {
+  display: grid;
+}
+.lb-crown {
+  font-size: 32px;
+}
+.lb-innings {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 2px solid var(--control);
+  border-top: 8px solid var(--lb-pink);
+  border-radius: 18px;
+  background: var(--lb-card);
+}
+.lb-innings.team-1 {
+  border-top-color: var(--lb-sky);
+}
+.lb-innings h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.lb-innings h2 b {
+  margin-left: auto;
+  font-size: 28px;
+}
+.lb-scroll {
+  overflow-x: auto;
+}
+.lb-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.lb-table caption {
+  text-align: left;
+  font-weight: 800;
+}
+.lb-table th,
+.lb-table td {
+  padding: 6px 4px;
+  text-align: right;
+  border-top: 1px solid var(--rule);
+}
+.lb-table th:first-child {
+  text-align: left;
+}
+.lb-balls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.lb-ball {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--raised);
+  font-weight: 800;
+}
+.lb-ball.is-four { background: var(--lb-sky); color: var(--lb-ink); }
+.lb-ball.is-six { background: var(--lb-pink); color: var(--lb-ink); }
+.lb-ball.is-out { background: #c4242a; color: #fff; }
+.lb-vs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  font-weight: 700;
+}
+.lb-replay {
+  min-width: 0;
+}
+
+@keyframes lb-in {
+  from { opacity: 0; transform: translateY(12px); }
+}
+@keyframes lb-pop {
+  from { opacity: 0; transform: scale(0.6); }
+}
+@keyframes lb-pulse {
+  50% { transform: scale(1.08); }
+}
+@keyframes lb-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(255 196 0 / 0.9); }
+  60% { box-shadow: 0 0 0 10px rgb(255 196 0 / 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lb *,
+  .lb *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* white text on the pink fill, which is too dark for ink */
+.lb .lb-chip[aria-pressed="true"],
+.place-3 .lb-block,
+.lb-ball.is-six {
+  color: #fff;
+}
+.lb-match,
+.lb-table-card {
+  box-shadow: 0 4px 0 var(--control);
+}
+.lb-hero,
+.lb-result {
+  box-shadow: 0 6px 0 var(--lb-ink);
+}
+
+.games.lb { margin-inline: auto; }
+/* The rotated ring is its own layer; the seconds have to sit above it. */
+.lb-ring b { position: relative; z-index: 1; color: var(--lb-ink); font-size: 14px; }

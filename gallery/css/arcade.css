@@ -1,0 +1,108 @@
+/* Shared arcade look for the games pages. Everything is scoped under .games. */
+.games {
+  --g-pink: #e0246f; --g-sun: #ffd23f; --g-sky: #38bdf8; --g-lime: #8be04e; --g-grape: #7c3aed;
+  --g-ink: #1d1233; --g-card: #ffffff;
+  color: var(--text);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .games { --g-pink: #ff5c9d; --g-grape: #a970ff; --g-ink: #07030f; --g-card: #241a3d; }
+}
+:root[data-theme="dark"] .games { --g-pink: #ff5c9d; --g-grape: #a970ff; --g-ink: #07030f; --g-card: #241a3d; }
+
+.games .g-btn {
+  min-width: 44px; min-height: 44px; padding: 10px 18px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font: inherit; font-weight: 800; letter-spacing: .02em; cursor: pointer;
+  color: #1d1233; background: var(--g-sun);
+  border: 2px solid var(--g-ink); border-radius: 14px; box-shadow: 0 4px 0 var(--g-ink);
+  touch-action: manipulation; transition: transform .1s, box-shadow .1s, filter .1s;
+}
+.games .g-btn:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); box-shadow: 0 5px 0 var(--g-ink); }
+.games .g-btn:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--g-ink); }
+.games .g-btn:focus-visible { outline: 3px solid var(--g-sky); outline-offset: 3px; }
+.games .g-btn:disabled { opacity: .5; cursor: default; }
+.games .g-btn.pink { background: var(--g-pink); color: #1d1233; }
+.games .g-btn.sky { background: var(--g-sky); }
+.games .g-btn.lime { background: var(--g-lime); }
+.games .g-btn.sun { background: var(--g-sun); }
+.games .g-btn.grape { background: var(--g-grape); color: #fff; }
+
+.games .g-card {
+  position: relative; padding: 16px; color: var(--text); background: var(--g-card);
+  border: 2px solid var(--g-ink); border-radius: 18px; box-shadow: 0 5px 0 var(--g-ink);
+}
+
+/* Effects */
+.games .fx-host { position: relative; }
+.games .fx-confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 30; }
+.games .fx-confetti i { position: absolute; top: -14px; width: 9px; height: 14px; background: var(--g-pink); animation: g-fall 2s ease-in both; }
+.games .fx-confetti i:nth-child(5n+1) { background: var(--g-sun); }
+.games .fx-confetti i:nth-child(5n+2) { background: var(--g-sky); border-radius: 50%; }
+.games .fx-confetti i:nth-child(5n+3) { background: var(--g-lime); }
+.games .fx-confetti i:nth-child(5n+4) { background: var(--g-grape); }
+@keyframes g-fall { to { top: 105%; transform: translateX(var(--dx)) rotate(var(--turn)); opacity: .3; } }
+
+.games .fx-stamp { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; pointer-events: none; z-index: 31; }
+.games .fx-stamp span {
+  padding: 8px 22px; max-width: 92%; text-align: center; text-transform: uppercase;
+  font-size: clamp(2rem, 11vw, 4.5rem); font-weight: 900; line-height: 1.05;
+  color: #1d1233; background: var(--g-sun); border: 5px solid var(--g-ink); border-radius: 16px;
+  box-shadow: 0 8px 0 var(--g-ink); transform: rotate(-7deg);
+  animation: g-slam 1.5s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.games .fx-stamp.good span { background: var(--g-lime); }
+.games .fx-stamp.bad span { background: var(--g-pink); }
+@keyframes g-slam {
+  0% { transform: scale(3.2) rotate(8deg); opacity: 0; }
+  18% { transform: scale(1) rotate(-7deg); opacity: 1; }
+  82% { transform: scale(1) rotate(-7deg); opacity: 1; }
+  100% { transform: scale(.85) translateY(-20px) rotate(-7deg); opacity: 0; }
+}
+
+.games .fx-sticker { display: inline-flex; flex-direction: column; align-items: center; width: 84px; line-height: 1; }
+.games .fx-sticker svg { width: 100%; height: auto; overflow: visible; filter: drop-shadow(0 3px 0 rgb(0 0 0 / .25)); }
+.games .fx-caption {
+  margin-top: -8px; position: relative; padding: 3px 8px; white-space: nowrap;
+  font-size: .72rem; font-weight: 900; color: #1d1233; background: #fff;
+  border: 2px solid #1d1233; border-radius: 999px; transform: rotate(-4deg);
+}
+
+.games .fx-fly { position: absolute; bottom: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; z-index: 32; animation: g-fly 2.4s ease-out both; }
+.games .fx-who { padding: 2px 8px; font-size: .75rem; font-weight: 700; color: #fff; background: var(--g-ink); border-radius: 999px; white-space: nowrap; }
+@keyframes g-fly {
+  0% { transform: translateY(30px) scale(.3); opacity: 0; }
+  15% { transform: translateY(0) scale(1.15) rotate(-6deg); opacity: 1; }
+  30% { transform: translateY(-20px) scale(1) rotate(5deg); }
+  75% { opacity: 1; }
+  100% { transform: translateY(-180px) rotate(-4deg); opacity: 0; }
+}
+
+.games .fx-avatar { display: inline-grid; place-items: center; flex: none; overflow: hidden; vertical-align: middle; border-radius: 50%; color: #fff; font-weight: 800; border: 2px solid var(--g-ink); }
+.games .fx-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Toss */
+.games .toss { display: grid; justify-items: center; gap: 12px; margin: 0 auto 16px; max-width: 420px; text-align: center; }
+.games .toss[hidden] { display: none; }
+.games .toss-title { margin: 0; font-size: 1.3rem; font-weight: 900; text-transform: uppercase; color: var(--g-grape); }
+.games .toss-line { margin: 0; font-weight: 700; }
+.games .toss-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.games .toss-actions:empty { display: none; }
+.games .toss-actions .g-btn { min-width: 110px; }
+.games .toss-stage { perspective: 600px; padding: 8px; }
+.games .toss-coin { position: relative; width: 96px; height: 96px; transform-style: preserve-3d; }
+.games .toss-coin.show-tails { transform: rotateY(180deg); }
+.games .toss-face {
+  position: absolute; inset: 0; display: grid; place-items: center; backface-visibility: hidden;
+  font-size: 2.6rem; font-weight: 900; color: #6b4300; border-radius: 50%;
+  border: 6px double #a86b00; background: radial-gradient(circle at 35% 30%, #fff3b0, #ffc21c 60%, #e09400);
+}
+.games .toss-face.tails { transform: rotateY(180deg); color: #2b3550; border-color: #5a6785; background: radial-gradient(circle at 35% 30%, #fff, #c6cfe0 60%, #8d9ab8); }
+.games .toss-coin.flipping { animation: g-flip-h 1.6s cubic-bezier(.3, .1, .3, 1) both; }
+.games .toss-coin.flipping.show-tails { animation-name: g-flip-t; }
+@keyframes g-flip-h { 0% { transform: translateY(0) rotateY(0); } 50% { transform: translateY(-70px) rotateY(1080deg) scale(1.25); } 100% { transform: translateY(0) rotateY(2160deg); } }
+@keyframes g-flip-t { 0% { transform: translateY(0) rotateY(0); } 50% { transform: translateY(-70px) rotateY(1170deg) scale(1.25); } 100% { transform: translateY(0) rotateY(2340deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .games *, .games *::before, .games *::after { animation: none !important; transition: none !important; }
+  .games .fx-confetti { display: none; }
+}
