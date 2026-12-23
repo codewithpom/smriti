@@ -45,11 +45,11 @@ test('rejects oversized, malformed and injected cookies without value leakage', 
 });
 test('cookie POST/GET/DELETE expose only metadata', async () => {
   const { env, objects, request } = fixture();
-  assert.deepEqual(await noStore(await onRequestGet({ env, request: request() })).json(), { present: false, bytes: 0, updated: null, hasUrl: false });
+  assert.deepEqual(await noStore(await onRequestGet({ env, request: request() })).json(), { present: false, bytes: 0, updated: null, hasUrl: false, last: null });
   assert.deepEqual(await noStore(await onRequestPost({ env, request: request('POST', { cookies: session, pageUrl: 'https://www.facebook.com/school/photos/' }) })).json(), { ok: true, count: 2 });
   assert.equal(objects.get('secrets/fb-cookies.txt').httpMetadata.contentType, 'text/plain');
   const info = await noStore(await onRequestGet({ env, request: request() })).json();
-  assert.deepEqual(info, { present: true, bytes: Buffer.byteLength(toNetscape(session).text), updated: '2026-01-01T00:00:00.000Z', hasUrl: true });
+  assert.deepEqual(info, { present: true, bytes: Buffer.byteLength(toNetscape(session).text), updated: '2026-01-01T00:00:00.000Z', hasUrl: true, last: null });
   assert.ok(!JSON.stringify(info).includes('private-'));
   delete objects.get('secrets/fb-cookies.txt').uploaded;
   assert.equal((await (await onRequestGet({ env, request: request() })).json()).updated, null);
@@ -83,7 +83,19 @@ test('cookie storage supports KV', async () => {
     async delete(key) { values.delete(key); },
   };
   assert.equal((await onRequestPost({ env, request: request('POST', { cookies: session }) })).status, 200);
-  assert.deepEqual(await noStore(await onRequestGet({ env, request: request() })).json(), { present: true, bytes: Buffer.byteLength(toNetscape(session).text), updated: null, hasUrl: false });
+  assert.deepEqual(await noStore(await onRequestGet({ env, request: request() })).json(), { present: true, bytes: Buffer.byteLength(toNetscape(session).text), updated: null, hasUrl: false, last: null });
   assert.equal((await onRequestDelete({ env, request: request('DELETE') })).status, 200);
   assert.equal(values.size, 0);
+});
+test('the last automatic check is reported, and a damaged record is ignored', async () => {
+  const { env, request } = fixture();
+  const read = async (value) => {
+    await env.PHOTOS.put('status/facebook.json', JSON.stringify(value));
+    return (await (await onRequestGet({ env, request: request() })).json()).last;
+  };
+  const good = { state: 'ok', added: 3, at: '2026-12-23T03:17:00Z' };
+  assert.deepEqual(await read({ ...good, extra: 'private-field' }), good);
+  for (const bad of [null, [], { state: '<b>', added: 1, at: good.at }, { ...good, added: 'x' }, { ...good, at: 'never' }]) {
+    assert.equal(await read(bad), null);
+  }
 });

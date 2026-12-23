@@ -145,7 +145,13 @@ After the first deploy, the `scan` workflow takes over processing and publishing
 3. **Pages secret** `GITHUB_DISPATCH_TOKEN`: a fine-grained token for this repo only, with Actions read/write and Variables read/write. It lets uploads start the workflow on `automation/scan` and lets the storage radio set `STORAGE_BACKEND`.
 4. **Seed once from your machine.** Run `python gallery/pipeline/ci_scan.py --backfill-hashes <albums dir>` (adds the hashes and marks existing duplicates). Then run `obfuscate.py --src gallery --out <dir>` and `python gallery/pipeline/remote.py seed --data gallery/data --site <dir> --people <people dir>` (`--site` is the obfuscate output, so the served JSON and the stored images use the same renamed paths), adding `--originals <albums dir>` on R2. The seed respects the KV daily write budget, so rerun it the next day if it stops early.
 
-A run costs nothing when nothing is pending (the daily cron exits in seconds). Uploads in a burst share one queued run.
+A run costs nothing when nothing is pending (the daily cron exits in seconds). Uploads in a burst share one queued run. Corrections from Review start at most one scan every 3 hours; the daily run picks up the rest. The large face-results file moves only when there are new photos or a rejection.
+
+The daily run also checks Facebook once cookies and the page address are saved in Admin (with the page owner's permission). It stops early when nothing is new, new photos wait for approval, and Admin shows the last result.
+
+### How the gallery data loads
+
+Every deploy carries the version of each data file. A first visit downloads the files through Cloudflare, which keeps one copy of each version near the visitors, so storage is read about once per version. The browser then keeps them until sign-out, a different account or a block, and later visits download only what changed. Approval is checked on every visit.
 
 Seed the complete private catalog before enabling ingest on an existing gallery. The scanner refuses to rebuild if any published photo is absent from the stored catalog, preserving the live archive and queued uploads until seeding is complete. The served JSON alone cannot replace the original pipeline state and face embeddings.
 
