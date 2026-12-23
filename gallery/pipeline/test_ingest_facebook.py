@@ -103,6 +103,25 @@ class MainTest(unittest.TestCase):
         self.assertEqual(output, "gallery-dl failed (exit 7)\n")
         self.assertFalse(downloads[0].exists())
 
+    def test_partial_failure_keeps_the_photos_that_did_download(self):
+        """The archive already lists them, so dropping them here would lose them for good."""
+        def runner(command):
+            tmp = Path(command[command.index("-d") + 1])
+            Image.new("RGB", (2, 3)).save(tmp / "secret title.png")
+            return subprocess.CompletedProcess(command, 4, b"secret title", b"secret")
+
+        code, output, _ = self.invoke(runner)
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "gallery-dl failed (exit 4)\nadded 1, existing 0, unreadable 0\n")
+        self.assertEqual(len(list((self.root / "out" / "facebook").glob("*.jpg"))), 1)
+
+    def test_can_stop_after_photos_it_already_has(self):
+        def runner(command):
+            self.assertEqual(command[command.index("--abort") + 1], "20")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        self.assertEqual(self.invoke(runner, ["--stop-after-known", "20"])[0], 0)
+
     def test_bad_url_rejected(self):
         for url in ("http://facebook.com/photos", "https://facebook.com.evil/photos", "https://evil/facebook.com/"):
             self.args[1] = url

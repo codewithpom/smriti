@@ -70,6 +70,7 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--since")
     parser.add_argument("--sleep", default="2-5")
+    parser.add_argument("--stop-after-known", type=int, default=0)
     try:
         args = parser.parse_args(argv)
         if not re.match(r"^https://(www\.)?facebook\.com/", args.url):
@@ -78,7 +79,7 @@ def main(argv=None):
         if not Path(args.cookies).is_file():
             print("missing cookies")
             return 1
-        if args.limit < 0:
+        if args.limit < 0 or args.stop_after_known < 0:
             raise ValueError
         since = None
         if args.since:
@@ -89,6 +90,8 @@ def main(argv=None):
             command = [sys.executable, "-m", "gallery_dl", "--cookies", args.cookies,
                        "--download-archive", args.archive, "--sleep-request", args.sleep,
                        "-o", "videos=false", "-d", tmp]
+            if args.stop_after_known:
+                command += ["--abort", str(args.stop_after_known)]
             if args.limit:
                 command += ["--range", f"1-{args.limit}"]
             if since:
@@ -97,10 +100,11 @@ def main(argv=None):
             result = run_gallery_dl(command)
             if result.returncode:
                 print(f"gallery-dl failed (exit {int(result.returncode)})")
-                return 1
+            # The download archive already lists what did arrive, so import it even after a failure.
             added, existing, bad = import_images(tmp, args.dest)
-        print(f"added {added}, existing {existing}, unreadable {bad}")
-        return 0
+        if not result.returncode or added or existing or bad:
+            print(f"added {added}, existing {existing}, unreadable {bad}")
+        return 1 if result.returncode else 0
     except ValueError:
         print("invalid arguments")
         return 1

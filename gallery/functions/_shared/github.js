@@ -80,7 +80,8 @@ export async function markQueued(env, { heldForMigration = false } = {}) {
 }
 
 // Debounced dispatch used after uploads and reviews: 'queued' | 'already_queued' | 'dispatch_failed' | 'not_configured'.
-export async function requestScan(env, inputs = {}) {
+// With minGapMs, a scan that finished recently makes this one wait ('waiting'): nothing is shown as queued.
+export async function requestScan(env, inputs = {}, { minGapMs = 0 } = {}) {
   if (await scanHold(env)) {
     await markQueued(env, { heldForMigration: true });
     return 'held';
@@ -89,6 +90,8 @@ export async function requestScan(env, inputs = {}) {
   const previous = await getJson(storage(env), 'status/scan.json', null);
   const queuedAt = Date.parse(previous?.queuedAt);
   if (previous?.state === 'queued' && Date.now() - queuedAt < QUEUED_FOR_MS) return 'already_queued';
+  // Only a successful scan counts: a failed one is retried straight away.
+  if (minGapMs && previous?.state === 'done' && Date.now() - Date.parse(previous.updatedAt) < minGapMs) return 'waiting';
   if (!await dispatch(env, inputs)) return 'dispatch_failed';
   await markQueued(env);
   return 'queued';

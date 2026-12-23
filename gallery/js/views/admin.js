@@ -309,6 +309,12 @@ export function mount(root, ctx) {
     const refresh = button('Refresh', async () => { try { processingLine.textContent = scanLine((await adminMine()).scan); } catch (error) { status.textContent = error.message; } }, 'btn btn-quiet');
     const note = el('p', { class: 'muted small', text: 'Cookies are write-only: they are stored in the private bucket, used by the scan job, and never shown again. Use a throwaway account, not your own.' });
     const have = cookies.present ? `Saved (${cookies.bytes} bytes, ${cookies.updated ? new Date(cookies.updated).toLocaleString() : 'unknown date'}).` : 'No cookies saved.';
+    const auto = 'Once cookies and the page address are saved, the page is checked automatically once a day. New photos wait for your approval under Uploads.';
+    const noUrl = cookies.present && !cookies.hasUrl && 'The page address is missing, so nothing is checked. Add it below and save the cookies again.';
+    const result = cookies.last;
+    const when = result?.at ? new Date(result.at).toLocaleString() : '';
+    const checked = result?.state === 'ok' ? `Last check ${when}: ${result.added} new photos.`
+      : result?.state === 'failed' ? `Last check ${when} failed. The cookies have probably expired: paste fresh ones.` : '';
     const box = el('textarea', { class: 'input', rows: '5', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Facebook cookies', placeholder: 'Paste cookies.txt (Netscape) or the JSON export from a cookie extension' });
     const url = el('input', { class: 'input', type: 'url', autocomplete: 'off', 'aria-label': 'Facebook page photos URL', placeholder: 'https://www.facebook.com/<page>/photos' });
     const save = button('Save cookies', async () => {
@@ -334,8 +340,9 @@ export function mount(root, ctx) {
     });
     const last = run.none ? 'No runs yet.' : run.error ? 'Run status unavailable.' : `Latest run: ${run.status}${run.conclusion ? ` (${run.conclusion})` : ''}${run.createdAt ? `, ${new Date(run.createdAt).toLocaleString()}` : ''}.`;
     const open = 'New faces that match nobody appear in Review as groups. Name a group once and every face in it is labelled.';
-    body.append(el('h2', { text: 'Processing' }), processingLine, refresh, el('h2', { text: 'Facebook ingest' }), note, el('p', { text: have }), box,
-      el('label', { class: 'muted small', text: 'Page photos URL (optional, saved with the cookies)' }), url,
+    body.append(el('h2', { text: 'Processing' }), processingLine, refresh, el('h2', { text: 'Facebook ingest' }), el('p', { class: 'muted small', text: auto }), note, el('p', { text: have }),
+      noUrl && el('p', { text: noUrl }), checked && el('p', { class: 'muted', text: checked }), box,
+      el('label', { class: 'muted small', text: 'Page photos URL (needed for the daily check, saved with the cookies)' }), url,
       el('div', { class: 'rv-actions' }, save, cookies.present && clear),
       el('h2', { text: 'Photo scan' }), el('p', { class: 'muted small', text: 'Runs on GitHub Actions: downloads new photos, finds faces, groups unknown faces into unnamed people, rebuilds the data.' }),
       el('label', { class: 'check' }, fetchFb, ' Fetch new Facebook photos first'),

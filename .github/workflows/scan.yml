@@ -33,7 +33,8 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ github.token }}
       GITHUB_REPOSITORY: ${{ github.repository }}
-      FETCH_FACEBOOK: ${{ inputs.fetch_facebook }}
+      # The daily run also checks Facebook. Without saved cookies this costs nothing.
+      FETCH_FACEBOOK: ${{ github.event_name == 'schedule' || inputs.fetch_facebook }}
       RECLUSTER: ${{ inputs.recluster }}
       REEMBED: ${{ inputs.reembed }}
       EVAL: ${{ inputs.eval }}

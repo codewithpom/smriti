@@ -237,6 +237,7 @@ class ScanTest(unittest.TestCase):
         dest = self.root / "site"
         with patch.dict(os.environ, env):
             self.assertEqual(ci_scan.publish(self.local, dest), 1)
+        self.assertIn('WEB_FILES = "photos:4f53cda18c2baa0c,', (dest / "wrangler.toml").read_text())
         self.assertFalse((dest / "public" / "data").exists())   # data JSON names students: Function-only
         self.assertTrue((dest / "public" / "img" / "abc.webp").exists())
         self.assertTrue((dest / "functions" / "api" / "x.js").exists())
