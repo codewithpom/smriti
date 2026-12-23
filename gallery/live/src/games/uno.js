@@ -1,5 +1,6 @@
 const COLOURS = ['r', 'g', 'b', 'y'];
 const HAND_SIZE = 7;
+const LOG_MAX = 2000;
 
 function illegal() {
   throw new Error('illegal');
@@ -115,10 +116,26 @@ function playCard(state, seat, index, colour, rng, events) {
   endTurn(state, after);
 }
 
+// Log entries for one engine event. Only played cards are named; any cards
+// taken (including forced +2/+4 draws) become a `draw` entry with a count.
+function logEntries(event) {
+  if (event.type === 'play') {
+    const entry = { s: event.seat, a: 'play', card: { c: event.card.c, v: event.card.v } };
+    if (event.card.c === 'w') entry.color = event.color;
+    return [entry];
+  }
+  if (event.type === 'draw') return [{ s: event.seat, a: 'draw', n: event.n }];
+  if (event.type === 'penalty') return event.n ? [{ s: event.seat, a: 'draw', n: event.n }] : [];
+  if (event.type === 'pass') return [{ s: event.seat, a: 'pass' }];
+  return [];
+}
+
 function move(input, seat, action, rng) {
   if (!Number.isInteger(seat) || !turn(input).includes(seat)) illegal();
   if (!action || typeof action !== 'object' || Array.isArray(action)) illegal();
-  const state = structuredClone(input);
+  // Old log entries never change, so only the list is copied, not every entry.
+  const { log = [], ...rest } = input;
+  const state = structuredClone(rest);
   const events = [];
   if (action.draw === true) {
     if (state.drawn) illegal();
@@ -139,7 +156,17 @@ function move(input, seat, action, rng) {
     if (state.hands[seat][index].c === 'w' && !COLOURS.includes(action.color)) illegal();
     playCard(state, seat, index, action.color, rng, events);
   }
+  state.log = [...log, ...events.flatMap(logEntries)].slice(-LOG_MAX);
   return { state, events };
+}
+
+export function record(state) {
+  const log = Array.isArray(state.log) ? state.log : [];
+  const turns = log.filter((entry) => entry.a === 'play' || entry.a === 'pass').length;
+  return {
+    summary: `${turns} ${turns === 1 ? 'turn' : 'turns'}`,
+    details: { kind: 'uno', log: structuredClone(log) },
+  };
 }
 
 export default {
@@ -167,6 +194,7 @@ export default {
       dropped: [],
       winner: null,
       last: null,
+      log: [],
     };
   },
 
@@ -189,6 +217,7 @@ export default {
   turn,
   legal,
   move,
+  record,
 
   result(state) {
     return state.winner === null ? null : { winners: [state.winner], draw: false };

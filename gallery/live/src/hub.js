@@ -132,6 +132,7 @@ export class Hub {
     if (pathname === '/award') return this.awardRequest(body);
     if (pathname === '/table-update') return this.tableUpdate(body);
     if (pathname === '/result') return this.result(body);
+    if (pathname === '/who') return this.who(body);
     return reply({ ok: false, error: 'not_found' }, 404);
   }
 
@@ -139,11 +140,40 @@ export class Hub {
     const user = identity(request);
     if (!user) return reply({ ok: false, error: 'unauthorized' }, 401);
     this.remember(user);
+    const arrived = Boolean(user.pid) && !this.online().includes(user.pid);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [user.uid]);
     server.serializeAttachment(user);
     send(server, this.hello(user));
+    // The new socket already has the list in its hello.
+    if (arrived) this.broadcastOnline(server);
     return this.upgrade(client);
+  }
+
+  // Distinct pids with an open hub socket. Read from the sockets, so it survives hibernation.
+  online() {
+    const pids = new Set();
+    for (const ws of this.ctx.getWebSockets()) {
+      const user = ws.deserializeAttachment();
+      if (user?.pid && !user.gone) pids.add(user.pid);
+    }
+    return [...pids].sort();
+  }
+
+  broadcastOnline(except) {
+    const value = { t: 'online', pids: this.online() };
+    for (const ws of this.ctx.getWebSockets()) {
+      const user = ws.deserializeAttachment();
+      if (ws !== except && user && !user.gone) send(ws, value);
+    }
+  }
+
+  // Name fields for a Pages Function; the uid stays on the server side.
+  who(body) {
+    const uid = body?.uid;
+    if (typeof uid !== 'string' || !UID.test(uid)) return reply({ ok: false, error: 'bad_message' }, 400);
+    const [row] = this.sql('SELECT pid, label FROM players WHERE uid = ?', uid);
+    return reply({ ok: true, pid: row?.pid ?? '', label: row?.label ?? '' });
   }
 
   // Keeps the name fields used by the leaderboard. Writes only when something changed.
@@ -174,6 +204,7 @@ export class Hub {
       chat,
       tables: this.visible(tables, user, invited),
       invites,
+      online: this.online(),
     };
     if (user.admin) hello.reports = this.reports();
     return hello;
@@ -267,6 +298,11 @@ export class Hub {
     } catch {
       // Already closed.
     }
+    // The runtime may still list a closing socket, so it is marked. The mark also makes an error followed by a close count once.
+    const user = ws.deserializeAttachment();
+    if (!user || user.gone) return;
+    ws.serializeAttachment({ ...user, gone: true });
+    if (user.pid && !this.online().includes(user.pid)) this.broadcastOnline(ws);
   }
 
   webSocketError(ws) {
