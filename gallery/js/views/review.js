@@ -1,5 +1,5 @@
 import { el, label, plural, ls, postJSON, SAVE_FAIL, faceCrop, avatar, imgUrl, UNKNOWN, staffKey, staffSlug } from '../util.js';
-import { store, emit, load } from '../store.js';
+import { store, emit, load, onChange, isSettled } from '../store.js';
 import { submitVote, deleteVote } from '../votes.js';
 import { DEMO } from '../config.js';
 
@@ -10,9 +10,11 @@ const LOCAL = location.hostname === '127.0.0.1'; // review server keeps the old 
 const saveAnswer = (q, answer, extra) => (DEMO ? Promise.resolve() : LOCAL ? postJSON('/answer', { qid: q.id, type: q.type, ...extra }) : submitVote(q, answer));
 const undoSave = (q) => (DEMO ? Promise.resolve() : LOCAL ? postJSON('/undo', {}) : deleteVote(q.id));
 const FAIL = LOCAL ? SAVE_FAIL : 'Could not save your answer. Wait a few seconds and try again.';
+const SETTLED = 'Others already settled that one.';
 
 export function mount(root, ctx) {
   const history = []; // {q, saved, counted}
+  let shown = null; // the question on screen; answers go to it even when the list is re-ordered underneath
   let busy = false, note = '', ui = { search: false, other: false }, answered = parseInt(ls.get(KEY, '0'), 10) || 0, lastScene = ls.get(LAST, '');
 
   const progress = el('p', { class: 'muted num', 'aria-live': 'polite' });
@@ -67,14 +69,20 @@ export function mount(root, ctx) {
     return result.data.person;
   }
 
-  async function addStudent(reg_no, name, batch) {
+  async function addStudent(reg_no, name, batch, qid) {
     const pid = 'S' + reg_no;
     let p;
     if (LOCAL) {
       p = await localAdd('/addperson', { reg_no, name, batch });
     } else {
       const { db, doc, setDoc, serverTimestamp, user } = await firestore();
-      await setDoc(doc(db, 'people_extra', pid), { reg_no, name, batch, addedBy: user.uid, status: 'pending', ts: serverTimestamp() });
+      const data = { reg_no, name, batch, addedBy: user.uid, ts: serverTimestamp() };
+      try {
+        await setDoc(doc(db, 'people_extra', pid), { ...data, status: 'live', qid });
+      } catch (error) {
+        if (error.code !== 'permission-denied') throw error;
+        await setDoc(doc(db, 'people_extra', pid), { ...data, status: 'pending' }); // rules not deployed yet
+      }
       p = { id: pid, kind: 'student', reg_no, name, batch, photos: 0, avatar: null, extra: true };
     }
     return { ...p, name: p.name || 'Reg ' + reg_no, section: p.section || null };
@@ -123,7 +131,7 @@ export function mount(root, ctx) {
       el('div', { class: 'seg', role: 'group', 'aria-label': 'Who are you adding?' }, tabs.map((t) => t.button)),
       student, staff, submit, status);
     for (const field of [reg, name, batch, staffName, submit]) field.style.minHeight = '44px';
-    const question = store.questions[0];
+    const question = shown;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (busy || submit.disabled || !form.reportValidity()) return;
@@ -140,7 +148,7 @@ export function mount(root, ctx) {
           status.textContent = 'Use 4-6 digits, a name of at most 60 characters, and a batch such as MB28.'; return;
         }
         existing = store.peopleById.get('S' + reg_no);
-        make = () => addStudent(reg_no, personName, selectedBatch);
+        make = () => addStudent(reg_no, personName, selectedBatch, question.id);
       }
       if (existing) { onPick(existing.id); return; }
       submit.disabled = true;
@@ -152,9 +160,10 @@ export function mount(root, ctx) {
         store.peopleById.set(p.id, p);
         added(p);
         busy = false;
-        if (store.questions[0] === question) await onPick(p.id);
+        sync();
+        if (shown?.id === question.id) await onPick(p.id);
       } catch (error) { status.textContent = error.message || 'Could not add this person. Try again.'; }
-      finally { busy = false; submit.disabled = false; }
+      finally { busy = false; submit.disabled = false; sync(); }
     });
     return el('details', { class: 'disclosure' }, el('summary', { style: { minHeight: '44px' } }, 'Not in the list? Add someone new'), form);
   }
@@ -244,11 +253,27 @@ export function mount(root, ctx) {
     hints.textContent = history.length ? 'Z undo.' : '';
   }
 
+  const count = () => { progress.textContent = `${answered} answered, ${store.questions.length} left`; };
+
+  // The store changed. An open question is never re-rendered, so typing is not wiped.
+  function sync() {
+    if (busy) { count(); return; }
+    const i = shown ? store.questions.findIndex((q) => q.id === shown.id) : -1;
+    if (i > 0) store.questions.unshift(...store.questions.splice(i, 1));
+    if (shown ? i < 0 : store.questions.length) {
+      if (shown && isSettled(shown.id)) note = SETTLED;
+      ui = { search: false, other: false };
+      render();
+      return;
+    }
+    count();
+  }
+
   function render(focus = false) {
-    progress.textContent = `${answered} answered, ${store.questions.length} left`;
+    count();
     msg.textContent = note;
     card.replaceChildren();
-    const q = store.questions[0];
+    const q = shown = store.questions[0];
     if (!q) empty();
     else if (q.type === 'cluster') cluster(q);
     else if (q.type === 'face') face(q);
@@ -259,38 +284,49 @@ export function mount(root, ctx) {
   }
 
   async function send(extra) {
-    const q = store.questions[0];
+    const q = shown;
     if (busy || !q) return;
     busy = true;
     const r = await saveAnswer(q, extra.person ?? extra.scene, extra);
-    busy = false;
     const skipped = extra.person === 'skip' || extra.scene === 'skip';
     if (extra.scene && extra.scene !== 'skip') { lastScene = extra.scene; ls.set(LAST, lastScene); }
     const counted = r.ok && !skipped;
     if (counted) { answered++; ls.set(KEY, String(answered)); }
     note = r.ok ? '' : FAIL;
-    store.questions.shift(); // optimistic: also advance when the server is absent
+    const i = store.questions.findIndex((x) => x.id === q.id);
+    if (i >= 0) store.questions.splice(i, 1); // optimistic: also advance when the server is absent
     history.push({ q, saved: r.ok, counted });
     ui = { search: false, other: false };
-    emit();
+    emit(); // still busy, so sync() only refreshes the counter
+    busy = false;
     render(true);
   }
 
   async function undo() {
     const h = history[history.length - 1];
     if (!h || busy) return;
+    // A question that is settled by now stays closed.
+    const drop = () => {
+      history.pop();
+      note = 'That question is already settled.';
+      render(true);
+    };
+    if (isSettled(h.q.id)) { drop(); return; }
     busy = true;
     if (h.saved) {
       const r = await undoSave(h.q);
       if (!r.ok) { busy = false; note = FAIL; render(); return; }
     }
-    busy = false;
-    history.pop();
-    store.questions.unshift(h.q);
     if (h.counted) { answered = Math.max(0, answered - 1); ls.set(KEY, String(answered)); }
-    note = '';
     ui = { search: false, other: false };
+    if (isSettled(h.q.id)) { busy = false; drop(); return; }
+    history.pop();
+    const i = store.questions.findIndex((x) => x.id === h.q.id);
+    if (i >= 0) store.questions.splice(i, 1);
+    store.questions.unshift(h.q);
+    note = '';
     emit();
+    busy = false;
     render(true);
   }
 
@@ -298,7 +334,7 @@ export function mount(root, ctx) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (e.target.closest && e.target.closest('input,textarea,select')) return;
     const k = e.key.toLowerCase();
-    const q = store.questions[0];
+    const q = shown;
     if (k === 'z') { undo(); return; }
     if (!q) return;
     if (k === 's') send(q.type === 'scene' ? { scene: 'skip' } : { person: 'skip' });
@@ -312,5 +348,6 @@ export function mount(root, ctx) {
   }
   document.addEventListener('keydown', onKey);
   render();
-  return { title: 'Help improve results', unmount() { document.removeEventListener('keydown', onKey); } };
+  const off = onChange(sync);
+  return { title: 'Help improve results', unmount() { off(); document.removeEventListener('keydown', onKey); } };
 }

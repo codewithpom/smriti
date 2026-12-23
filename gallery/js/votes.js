@@ -2,6 +2,7 @@
 import { getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import './auth.js'; // makes sure the Firebase app is initialised before getApp()
+import { API } from './config.js';
 import { ls } from './util.js';
 
 const me = () => getAuth(getApp()).currentUser;
@@ -38,6 +39,37 @@ export async function loadProgress() {
   return snap.exists() ? snap.data() : { settled: {}, disputed: [] };
 }
 
+// Live meta/progress. Returns an unsubscribe function, safe to call before Firestore has loaded.
+export function watchProgress(cb) {
+  let stop = null, done = false;
+  fs().then(({ db, doc, onSnapshot }) => {
+    if (done) return;
+    stop = onSnapshot(doc(db, 'meta', 'progress'), (snap) => cb(snap.exists() ? snap.data() : { settled: {}, disputed: [] }), () => {});
+  }).catch(() => {});
+  return () => {
+    done = true;
+    stop?.();
+  };
+}
+
+// Asks the server to apply answers: {qid} from members; {qid, answer}, {pid} or {all: true} from admins. Never throws.
+export async function settle(body) {
+  try {
+    const u = me();
+    if (!u) return { ok: false, data: { error: 'Please sign in again.' } };
+    const r = await fetch(`${API}/review/settle`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await u.getIdToken()}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.ok !== false) return { ok: true, data };
+    return { ok: false, data: { ...data, error: data.error || `Request failed (${r.status}).` } };
+  } catch (e) {
+    return { ok: false, data: { error: e.message } };
+  }
+}
+
 // Writes or replaces the user's vote for question q. Never throws: {ok:false} on failure, like postJSON.
 export async function submitVote(q, answer) {
   const u = me();
@@ -50,6 +82,7 @@ export async function submitVote(q, answer) {
     });
     const map = cached(u.uid);
     if (map) { map[q.id] = answer; saveCache(u.uid, map); }
+    if (answer !== 'skip') settle({ qid: q.id }); // not awaited: the vote is saved whatever happens here
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e.message };

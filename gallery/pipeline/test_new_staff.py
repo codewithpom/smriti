@@ -95,6 +95,7 @@ class MergeFromReview(unittest.TestCase):
                     "scenes": {}, "staff": [{"id": "STAFF_N_test_new", "name": "Test New"}, {"id": "STAFF_N_teacher", "name": "Shri Test Teacher"}]}
         remote = mock.Mock()
         remote.get.return_value = json.dumps(incoming).encode()
+        remote.ls.return_value = []
         self.assertTrue(ci_scan._merge_corrections(remote))
         saved = json.loads((self.data / "corrections.json").read_text())
         self.assertEqual(saved["faces"], {"a:0": "STAFF_N_test_new", "b:0": "STAFF_001", "d:0": "unknown_staff"})
