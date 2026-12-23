@@ -294,6 +294,35 @@ function mountTable(host, id) {
       onclick: () => react(reaction.id),
     }, el('span', { class: 'lb-react-face', 'aria-hidden': 'true' }, reaction.face instanceof Node ? reaction.face.cloneNode(true) : reaction.face), el('span', { text: reaction.label }))));
 
+  // On a phone the reactions wait behind this button, so they never cover the board.
+  const reactToggle = el('button', {
+    type: 'button',
+    class: 'lb-icon lb-react-toggle',
+    'aria-label': 'Reactions',
+    'aria-expanded': 'false',
+    hidden: true,
+    onclick: () => openReactions(!reactions.classList.contains('is-open')),
+  }, '😀');
+  function openReactions(open) {
+    reactions.classList.toggle('is-open', open);
+    reactToggle.setAttribute('aria-expanded', String(open));
+  }
+  function showReactions(show) {
+    reactions.hidden = !show;
+    reactToggle.hidden = !show;
+    if (!show) openReactions(false);
+  }
+  const onOutside = (event) => {
+    if (!reactions.contains(event.target) && !reactToggle.contains(event.target)) openReactions(false);
+  };
+  const onEscape = (event) => {
+    if (event.key !== 'Escape' || !reactions.classList.contains('is-open')) return;
+    openReactions(false);
+    reactToggle.focus();
+  };
+  document.addEventListener('pointerdown', onOutside);
+  document.addEventListener('keydown', onEscape);
+
   const search = el('input', { type: 'search', class: 'input', placeholder: 'Name or registration number', 'aria-label': 'Invite a student', autocomplete: 'off' });
   const results = el('ul', { class: 'lb-found' });
   const inviteNote = el('p', { class: 'lb-small', role: 'status' });
@@ -321,7 +350,7 @@ function mountTable(host, id) {
   const root = el('div', { class: 'games lb gm-table' },
     el('div', { class: 'lb-head' },
       el('a', { class: 'lb-icon', href: '#/games', 'aria-label': 'All games' }, '←'),
-      icon, title, copy, muteButton()),
+      icon, title, reactToggle, copy, muteButton()),
     el('div', { class: 'live-notice' }, notice, retry, replayLink),
     banner, error, stage, reactions, invitePanel);
   host.append(root);
@@ -336,6 +365,7 @@ function mountTable(host, id) {
 
   // The server allows one reaction per two seconds, so the bar rests for that long.
   function react(r) {
+    openReactions(false);
     if (cooling || !socket.send({ t: 'react', r })) return;
     reactions.classList.add('is-cooling');
     cooling = setTimeout(() => {
@@ -537,7 +567,8 @@ function mountTable(host, id) {
     root.classList.toggle('is-my-turn', mine);
     const count = Number(table.spectators) || 0;
     watching.textContent = `${table.you == null ? 'You are watching · ' : ''}👀 ${count}`;
-    reactions.hidden = false;
+    root.classList.toggle('is-playing', table.status === 'playing');
+    showReactions(true);
     renderSeats();
     renderControls();
     renderResult();
@@ -551,7 +582,7 @@ function mountTable(host, id) {
     finished = true;
     lingering ||= setTimeout(() => {
       socket.close();
-      reactions.hidden = true;
+      showReactions(false);
     }, FINISHED_LINGER_MS);
   }
 
@@ -574,7 +605,7 @@ function mountTable(host, id) {
     if (finished) {
       notice.textContent = '';
       retry.hidden = true;
-      if (status !== 'open') reactions.hidden = true;
+      if (status !== 'open') showReactions(false);
       return;
     }
     if (status === 'open') notice.textContent = '';
@@ -612,6 +643,8 @@ function mountTable(host, id) {
       clearTimeout(lingering);
       clearTimeout(cooling);
       document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onEscape);
       offs.forEach((off) => off());
       socket.close();
       renderer?.destroy();

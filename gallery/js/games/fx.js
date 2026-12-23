@@ -29,6 +29,23 @@ const SOUNDS = {
   dice: [[0, 0, .04, 'noise', 2500], [.08, 0, .04, 'noise', 3200], [.15, 0, .04, 'noise', 2000], [.24, 0, .07, 'noise', 2800]],
   card: [[0, 0, .09, 'noise', 4500]],
   hit: [[0, 0, .1, 'noise', 900], [0, 150, .12, 'sine', 60]],
+  // One per reaction, named react-<id>.
+  // Two claps and a cheerful ding.
+  'react-gg': [[0, 0, .07, 'noise', 1500], [.13, 0, .07, 'noise', 1700], [.26, 784, .12, 'triangle'], [.36, 1047, .35, 'triangle']],
+  // A puzzled "huh?" that slides up.
+  'react-bro': [[0, 294, .14, 'sawtooth', 247], [.17, 262, .34, 'sawtooth', 587]],
+  // Air horn.
+  'react-clutch': [0, .15, .3].flatMap((at, i) => [466, 587, 698].map((hz) => [at, hz, i === 2 ? .55 : .12, 'sawtooth', hz * .98])),
+  // Quack quack.
+  'react-duck': [0, .2].flatMap((at) => [[at, 640, .15, 'sawtooth', 340], [at, 960, .13, 'square', 510]]),
+  // Sad trombone.
+  'react-rip': [[0, 311, .24, 'sawtooth', 300], [.26, 294, .24, 'sawtooth', 283], [.52, 277, .24, 'sawtooth', 267], [.78, 262, .8, 'sawtooth', 196]],
+  // Whoosh, then crackles.
+  'react-fire': [[0, 0, .25, 'noise', 500], [.08, 0, .3, 'noise', 1100], [.18, 0, .45, 'noise', 2200], [0, 160, .4, 'sawtooth', 640], [.45, 0, .03, 'noise', 5000], [.55, 0, .03, 'noise', 4000], [.62, 0, .03, 'noise', 5500]],
+  // Ha ha ha ha ha.
+  'react-lol': [660, 620, 580, 540, 500].flatMap((hz, i) => [[i * .12, hz, .09, 'triangle', hz * .75], [i * .12, 0, .04, 'noise', 1800]]),
+  // Dun dun DUNNN.
+  'react-sus': [[0, 220, .18, 'sawtooth'], [.24, 208, .18, 'sawtooth'], [.5, 165, .8, 'sawtooth', 156], [.5, 233, .8, 'sawtooth', 220]],
 };
 let ctx = null;
 
@@ -209,4 +226,5 @@ export function flyReaction(host, id, name) {
   const node = el('div', { class: 'fx-fly', 'aria-hidden': 'true' }, sticker(id), name ? el('span', { class: 'fx-who', text: name }) : null);
   node.style.left = `${8 + Math.random() * 62}%`;
   overlay(host, node, 2400);
+  sound(`react-${id}`);
 }

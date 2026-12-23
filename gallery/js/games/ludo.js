@@ -303,6 +303,7 @@ export function mount(host, { send, nameOf }) {
     for (const node of nodes.values()) node.hitAt = node.pos >= 0 ? node.spot : null;
     renderPieces(msg, view, quads, movable, fresh);
 
+    root.style.setProperty('--lx-rows', String(Math.ceil(quads.length / 2)));
     players.replaceChildren(...quads.map((quad, seat) => {
       const current = view.current === seat && playing;
       const player = msg.players[seat];

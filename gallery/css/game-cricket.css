@@ -85,6 +85,7 @@
 .games .hck-order { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .games .hck-order li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--text); background: var(--g-card); border: 2px solid var(--g-ink); border-radius: 12px; }
 .games .hck-order li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.games .hck-order li .fx-avatar { flex: none; }
 .games .hck-order li i { font-style: normal; font-size: .7rem; font-weight: 900; text-transform: uppercase; }
 .games .hck-order li.on { color: #1d1233; background: var(--g-sun); }
 .games .hck-order li.out, .games .hck-order li.gone { opacity: .55; }
@@ -110,4 +111,33 @@
 
 @media (min-width: 560px) {
   .games .hck-pad { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* A running match on a phone: score, both hands and all six numbers fit one screen; the ball list is below. */
+@media (max-width: 639px) {
+  .games.is-playing .hck { gap: 8px; }
+  .is-playing .hck:has(.hck-stage:not([hidden])) .hck-faces { display: none; }
+  .games.is-playing .hck > :has(> .toss[hidden]) { display: none; }
+  .games.is-playing .hck-team { position: relative; gap: 0; padding: 4px 8px; border-radius: 12px; }
+  .games.is-playing .hck-team-name { font-size: .72rem; }
+  .games.is-playing .hck-tag { position: absolute; top: 24px; right: 8px; min-height: 0; font-size: .58rem; letter-spacing: 0; }
+  .games.is-playing .hck-runs { font-size: 1.7rem; }
+  .games.is-playing .hck-overs { font-size: .7rem; }
+  .games.is-playing .hck-need { padding: 0 14px; font-size: .85rem; }
+  .games.is-playing .hck-crowd { height: 20px; }
+  .games.is-playing .hck-pitch { padding: 4px 6px 2px; }
+  .games.is-playing .hck-player { gap: 2px; padding: 4px; border-bottom-width: 4px; border-radius: 12px; }
+  .games.is-playing .hck-who { grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; text-align: left; }
+  .games.is-playing .hck-who .fx-avatar { grid-row: 1 / 3; width: 30px !important; height: 30px !important; font-size: 11px !important; }
+  .games.is-playing .hck-name { overflow: hidden; justify-self: start; font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
+  .games.is-playing .hck-role { justify-self: start; font-size: .58rem; }
+  .games.is-playing .hck-sign { width: min(68px, 100%); }
+  .games.is-playing .hck-num { font-size: 1.2rem; }
+  .games.is-playing .hck-mid { min-width: 44px; padding: 6px 4px; font-size: 1rem; }
+  .games.is-playing .hck-quip { padding: 2px 8px 6px; font-size: .85rem; }
+  .games.is-playing .hck-hint { font-size: .95rem; }
+  .games.is-playing .hck-pad { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .games.is-playing .hck-pick { min-width: 0; min-height: 68px; padding: 4px 0; }
+  .games.is-playing .hck-pick svg { width: 30px; }
+  .games.is-playing .hck-pick span { font-size: 1.2rem; }
 }

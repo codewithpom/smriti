@@ -9,12 +9,13 @@ const MAX_STEPS = 600;
 const MAX_FLICKS = 60;
 const MAX_FRAMES = 60;
 const STEPS_PER_FRAME = 5;
+// Tuned together: no opening flick can win, and a hard hit moves the target more than it carries the flicker after it.
 const MIN_SPEED = 22;
-const SPEED_RANGE = 118;
+const SPEED_RANGE = 70;
 const FRICTION = 65;
 const SPIN_FRICTION = 14;
 const SPIN_SCALE = 0.4;
-const RESTITUTION = 0.6;
+const RESTITUTION = 0.8;
 
 function illegal() {
   throw new Error('illegal');
