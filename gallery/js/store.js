@@ -1,6 +1,6 @@
 // Shared data store: fetches the JSON once, builds lookups, notifies listeners (open-question count).
-import { getToken, currentProfile, onUser } from './auth.js';
-import { loadMyVotes, loadProgress } from './votes.js';
+import { getToken, currentProfile, isAdmin, onUser } from './auth.js';
+import { loadMyVotes, loadProgress, watchProgress } from './votes.js';
 import { API, DEMO } from './config.js';
 import { staffKey } from './util.js';
 
@@ -60,75 +60,160 @@ function index() {
   s.list = s.photos;
 }
 
-let extraRead = null;
-// One read of each collection per signed-in session, including failed attempts and forced data reloads.
-onUser(() => { extraRead = null; loading = null; });
-async function extraPeople() {
-  if (REVIEW) return [];
-  if (!extraRead) extraRead = (async () => {
-    if ((await currentProfile())?.status !== 'approved') return [];
-    const { getApp } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
-    const { getAuth } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
-    const { collection, getDocs, getFirestore, query, where } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
-    const db = getFirestore(getApp());
-    const uid = getAuth(getApp()).currentUser.uid;
-    // Rules are not filters: a student must query by status or by their own addedBy, never read a whole collection.
-    const read = async (name, statuses) => {
-      const [shared, own] = await Promise.all([
-        getDocs(query(collection(db, name), where('status', 'in', statuses))),
-        getDocs(query(collection(db, name), where('addedBy', '==', uid))),
-      ]);
-      return [...new Map([...shared.docs, ...own.docs].map((item) => [item.id, item])).values()].map((item) => ({ ...item.data(), id: item.id }));
-    };
-    const [students, staff] = await Promise.all([
-      read('people_extra', ['approved']).catch(() => []), read('staff_extra', ['live', 'confirmed']).catch(() => []),
-    ]);
-    return [
-      ...students.map((p) => ({ id: p.id, kind: 'student', name: p.name || 'Reg ' + p.reg_no, reg_no: p.reg_no, batch: p.batch, section: null, photos: 0, avatar: null, extra: true })),
-      ...staff.filter((p) => p.status !== 'hidden').map((p) => ({ id: p.id, kind: 'staff', name: p.name, role: '', photos: 0, avatar: null, extra: true,
-        check: p.status === 'live' ? p.qid : null })),
-    ];
-  })().catch(() => []);
-  return extraRead;
+let settled = {}; // questions others have closed, from meta/progress
+export const isSettled = (qid) => settled[qid] === true;
+
+// Adds the people added from Review to the loaded data. Pure: returns new arrays and leaves its inputs alone.
+// `known` holds the ids seen in earlier calls, so a person who is deleted or hidden is removed again.
+export function mergeExtra({ people, questions, known = new Set() }, { students = [], staff = [], settled: closed = {} } = {}) {
+  const pipeline = people.filter((p) => !p.extra);
+  const ids = new Set(pipeline.map((p) => p.id));
+  const names = new Set(pipeline.filter((p) => p.kind === 'staff').map((p) => staffKey(p.name)));
+  const wanted = new Map();
+  for (const p of students) {
+    if (ids.has(p.id)) continue;
+    wanted.set(p.id, { id: p.id, kind: 'student', name: p.name || 'Reg ' + p.reg_no, reg_no: p.reg_no, batch: p.batch, section: null, photos: 0, avatar: null, extra: true,
+      check: p.status === 'live' ? p.qid || null : null });
+  }
+  for (const p of staff) {
+    if (p.status === 'hidden' || ids.has(p.id) || names.has(staffKey(p.name))) continue;
+    wanted.set(p.id, { id: p.id, kind: 'staff', name: p.name, role: '', photos: 0, avatar: null, extra: true,
+      check: p.status === 'live' ? p.qid || null : null });
+  }
+  const seen = new Set([...students, ...staff].map((p) => p.id));
+  const result = [];
+  const present = new Set();
+  const removed = new Set();
+  let changed = false;
+  for (const p of people) {
+    const next = p.extra ? wanted.get(p.id) : null;
+    if (next) {
+      const same = ['name', 'reg_no', 'batch', 'check'].every((k) => (p[k] ?? null) === (next[k] ?? null));
+      present.add(p.id);
+      result.push(same ? p : next);
+      if (!same) changed = true;
+    } else if (!p.extra || (!seen.has(p.id) && !known.has(p.id))) {
+      result.push(p);
+    } else {
+      removed.add(p.id);
+      changed = true;
+    }
+  }
+  for (const [id, p] of wanted) {
+    if (present.has(id)) continue;
+    result.push(p);
+    changed = true;
+  }
+  const open = questions.filter((q) => !closed[q.id]).map((q) =>
+    (q.cands?.some((id) => removed.has(id)) ? { ...q, cands: q.cands.filter((id) => !removed.has(id)) } : q));
+  if (open.length !== questions.length) changed = true;
+  // A new unconfirmed name is put first on the question it came from, so others are asked "Is this <name>?".
+  const top = Math.max(1, ...open.map((q) => q.priority || 0));
+  let boosted = false;
+  for (const p of wanted.values()) {
+    const i = p.check ? open.findIndex((q) => q.id === p.check) : -1;
+    if (i < 0 || open[i].cands?.includes(p.id)) continue;
+    open[i] = { ...open[i], cands: [p.id, ...(open[i].cands || [])], priority: top + 1 };
+    boosted = true;
+  }
+  if (boosted) {
+    open.sort((a, b) => (b.priority || 0) - (a.priority || 0));
+    changed = true;
+  }
+  return { people: result, questions: open, ids: new Set([...known, ...seen]), changed };
 }
 
-// A new staff name is put first on the question it came from, so others are asked "Is this <name>?".
-function askAboutNewStaff(questions, added) {
-  const top = Math.max(1, ...questions.map((q) => q.priority || 0));
-  for (const p of added) {
-    const q = p.check && questions.find((x) => x.id === p.check);
-    if (!q) continue;
-    q.cands = [p.id, ...(q.cands || []).filter((id) => id !== p.id)];
-    q.priority = top + 1;
-  }
+// Live listeners on the added people and on progress: one set per signed-in user.
+let live = null; // {stops, snaps, known}
+
+function stopLive() {
+  live?.stops.forEach((stop) => stop());
+  live = null;
+  settled = {};
 }
+
+// Merges the latest snapshots into the store. Returns true when something changed.
+function applyLive() {
+  if (!live) return false;
+  const union = (name) => [...new Map([...(live.snaps[`${name}:shared`] || []), ...(live.snaps[`${name}:own`] || [])].map((p) => [p.id, p])).values()];
+  const next = mergeExtra({ people: store.people, questions: store.questions, known: live.known },
+    { students: union('people_extra'), staff: union('staff_extra'), settled });
+  live.known = next.ids;
+  if (!next.changed) return false;
+  store.people = next.people;
+  store.questions = next.questions;
+  store.peopleById = new Map(next.people.map((p) => [p.id, p]));
+  return true;
+}
+
+// Called after a load has finished, so it never delays the first paint. The first snapshot costs the same reads as
+// a one-time query; later ones only bill changed documents.
+async function startLive() {
+  if (REVIEW || live) return;
+  const session = live = { stops: [], snaps: {}, known: new Set() };
+  const changed = () => { if (applyLive()) emit(); };
+  try {
+    // An admin may have no student profile; the rules let them read the same documents.
+    if ((await currentProfile())?.status !== 'approved' && !(await isAdmin())) return;
+    const { getApp } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js');
+    const { getAuth } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js');
+    const { collection, getFirestore, onSnapshot, query, where } = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js');
+    if (live !== session) return; // signed out while loading
+    const db = getFirestore(getApp());
+    const uid = getAuth(getApp()).currentUser.uid;
+    const listen = (key, q, onError = () => {}) => {
+      session.stops.push(onSnapshot(q, (snap) => {
+        if (live !== session) return;
+        session.snaps[key] = snap.docs.map((item) => ({ ...item.data(), id: item.id }));
+        changed();
+      }, onError));
+    };
+    // Rules are not filters: a student must query by status or by their own addedBy, never read a whole collection.
+    const shared = (name, statuses) => query(collection(db, name), where('status', 'in', statuses));
+    listen('people_extra:shared', shared('people_extra', ['live', 'approved']), (error) => {
+      // Rules not deployed yet: 'live' is refused, so ask for the approved ones only.
+      if (error.code === 'permission-denied' && live === session) listen('people_extra:shared', shared('people_extra', ['approved']));
+    });
+    listen('staff_extra:shared', shared('staff_extra', ['live', 'confirmed']));
+    for (const name of ['people_extra', 'staff_extra']) listen(`${name}:own`, query(collection(db, name), where('addedBy', '==', uid)));
+    session.stops.push(watchProgress((progress) => {
+      if (live !== session) return;
+      settled = progress.settled || {};
+      changed();
+    }));
+  } catch { /* the gallery works without added people */ }
+}
+
+// New listeners and settled questions for each signed-in user.
+onUser(() => { stopLive(); loading = null; });
 
 let loading = null;
 async function doLoad() {
   const [photos, people, graph, questions] = await Promise.all([
     get('photos', true), get('people', true), get('graph', false), get('questions', false),
   ]);
-  const ids = new Set(people.map((p) => p.id));
-  const names = new Set(people.filter((p) => p.kind === 'staff').map((p) => staffKey(p.name)));
-  const extra = (await extraPeople()).filter((p) => !ids.has(p.id) && !(p.kind === 'staff' && names.has(staffKey(p.name))));
-  people.push(...extra);
   let open = questions || [];
-  askAboutNewStaff(open, extra);
   if (!REVIEW && await getToken()) {
     // Hide questions this student already answered or that are settled (own votes + one progress read).
     const [mine, progress] = await Promise.all([
       loadMyVotes().catch(() => ({})), loadProgress().catch(() => ({})),
     ]);
-    const settled = (progress && progress.settled) || {};
+    settled = (progress && progress.settled) || {};
     open = open.filter((q) => !mine[q.id] && !settled[q.id]);
   }
   Object.assign(store, { photos, people, graph: graph || { nodes: [], edges: [] }, questions: open });
   index();
+  applyLive(); // a forced reload keeps the people the listeners already have
   emit();
   return store;
 }
 
 export function load(force = false) {
-  if (!loading || force) loading = doLoad().catch((e) => { loading = null; throw e; });
+  if (!loading || force) {
+    loading = doLoad().then((s) => {
+      startLive();
+      return s;
+    }).catch((e) => { loading = null; throw e; });
+  }
   return loading;
 }

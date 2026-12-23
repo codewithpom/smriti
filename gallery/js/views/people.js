@@ -1,5 +1,6 @@
 import { el, plural, avatar, UNKNOWN } from '../util.js';
 import { renderGrid } from '../grid.js';
+import { onChange } from '../store.js';
 
 export function personRow(p) {
   const meta = p.section || p.role || '';
@@ -80,5 +81,13 @@ export function mount(root, ctx) {
     found, msg, none, ...unknown);
   render();
   for (const grid of grids) grid.relayout();
-  return { title: 'People', unmount: () => grids.forEach((grid) => grid.destroy()) };
+  // People added from Review arrive (and leave) while the page is open.
+  let seen = store.people;
+  const off = onChange(() => {
+    if (store.people === seen) return;
+    seen = store.people;
+    segBtns.forEach((b, i) => { b.textContent = `${kinds[i][1]} ${store.people.filter((p) => matches(p, kinds[i][0])).length}`; });
+    render();
+  });
+  return { title: 'People', unmount: () => { off(); grids.forEach((grid) => grid.destroy()); } };
 }

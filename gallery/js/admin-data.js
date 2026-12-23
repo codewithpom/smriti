@@ -1,5 +1,4 @@
 import { getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import { getAuth } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, getFirestore, limit, orderBy, query, serverTimestamp, setDoc, startAfter, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -82,18 +81,9 @@ export function setApprovalMode(mode) {
   return setDoc(doc(db, 'meta', 'config'), { approval: mode });
 }
 
-export function saveProgress({ settled, disputed }) {
-  return setDoc(doc(db, 'meta', 'progress'), { settled, disputed, updatedAt: serverTimestamp() });
-}
-
 export async function getProgress() {
   const snapshot = await getDoc(doc(db, 'meta', 'progress'));
   return snapshot.exists() ? snapshot.data() : { settled: {}, disputed: [] };
-}
-
-export function saveOverride(qid, answer) {
-  if (!qid || typeof answer !== 'string' || !answer.length || answer.length > 64) throw new Error('A question and answer of 1–64 characters are required.');
-  return setDoc(doc(db, 'overrides', qid), { qid, answer, adminEmail: getAuth(getApp()).currentUser.email, ts: serverTimestamp() });
 }
 
 export async function listOverrides() {
