@@ -144,23 +144,42 @@ test('uno: +4 is refused while holding the current colour, and wilds need a colo
   assert.equal(checked, 5);
 });
 
-test('pen fighting: same flick, same outcome; a hard flick can push a pen off; frames are bounded', () => {
+test('pen fighting: same flick, same outcome; aiming at the other pen moves it; frames are bounded', () => {
   const g = GAMES.penfight;
   const s = g.create(2, rngFrom(3)), seat = g.turn(s)[0];
   const flick = { angle: 0.3, power: 0.8, offset: 0.4 };
   const a = g.move(s, seat, flick, Math.random).state, b = g.move(s, seat, flick, Math.random).state;
   assert.deepEqual(a, b);
   assert.ok(g.view(a, null).frames.length > 1 && g.view(a, null).frames.length <= 60);
-  const me = g.view(s, null).pens[seat], them = g.view(s, null).pens[1 - seat];
-  let hit = false, off = false;
-  for (let p = 0.1; p <= 1; p += 0.05) {
-    const r = g.move(s, seat, { angle: Math.atan2(them.y - me.y, them.x - me.x), power: p, offset: 0 }, Math.random).state;
-    const t = g.view(r, null).pens[1 - seat];
-    if (Math.hypot(t.x - them.x, t.y - them.y) > 1) hit = true;
-    if (g.result(r)) off = true;
+  const hit = g.move(s, seat, { angle: 0, power: 1, offset: 0 }).state;
+  const moved = hit.pens[1].x - s.pens[1].x;
+  assert.ok(moved >= 8 && moved <= 20, `a full-power opening hit moves the other pen a fair distance, got ${moved}`);
+  assert.equal(g.result(hit), null);
+});
+
+test('pen fighting: no opening flick knocks the other pen off', () => {
+  const g = GAMES.penfight, s = g.create();
+  for (let deg = -20; deg <= 20; deg += 0.5) {
+    for (const power of [0.6, 0.8, 0.9, 1]) {
+      for (let offset = -1; offset <= 1; offset += 0.1) {
+        const angle = (deg * Math.PI) / 180;
+        const next = g.move(s, 0, { angle, power, offset: Math.max(-1, Math.min(1, offset)) }).state;
+        assert.equal(next.out[1], false, `deg ${deg} power ${power} offset ${offset}`);
+      }
+    }
   }
-  assert.ok(hit, 'aiming at the other pen moves it');
-  assert.ok(off, 'some straight flick ends the game');
+});
+
+test('pen fighting: a full-power miss from mid-table falls off, and a hit near the edge wins', () => {
+  const g = GAMES.penfight, s = g.create();
+  const middle = { ...s, pens: [{ x: 50, y: 30, a: Math.PI / 2 }, { x: 75, y: 10, a: 0 }] };
+  const miss = g.move(middle, 0, { angle: 0, power: 1, offset: 0 }).state;
+  assert.deepEqual(miss.out, [true, false]);
+  assert.deepEqual(g.result(miss).winners, [1]);
+  const edge = { ...s, pens: [{ x: 65, y: 30, a: Math.PI / 2 }, { x: 93, y: 30, a: Math.PI / 2 }] };
+  const win = g.move(edge, 0, { angle: 0, power: 0.9, offset: 0 }).state;
+  assert.deepEqual(win.out, [false, true]);
+  assert.deepEqual(g.result(win).winners, [0]);
 });
 
 test('hand cricket: equal totals are a draw', () => {

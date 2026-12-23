@@ -586,9 +586,81 @@
 .lb-invite .input {
   width: 100%;
 }
+.lb-react-toggle {
+  display: none;
+}
+/* Phones: reactions open from a button, and a running match gets the whole screen. */
 @media (max-width: 639px) {
+  .lb-react-toggle {
+    display: inline-flex;
+  }
+  .gm-table {
+    position: relative;
+  }
   .lb-reactions {
-    bottom: calc(68px + env(safe-area-inset-bottom));
+    display: none;
+    position: absolute;
+    inset: 52px 0 auto;
+    margin: 0;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  }
+  .lb-reactions.is-open {
+    display: grid;
+  }
+  body:has(.gm-table.is-playing) .side {
+    display: none;
+  }
+  .main:has(.gm-table.is-playing) {
+    padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .is-playing .lb-head {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .is-playing .lb-head h1 {
+    overflow: hidden;
+    font-size: 17px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .is-playing .lb-head-art {
+    display: none;
+  }
+  .is-playing .lb-stage {
+    display: flex;
+    flex-direction: column;
+  }
+  .is-playing .lb-bar {
+    min-height: 48px;
+    padding: 2px 4px 2px 16px;
+  }
+  .is-playing .lb-turn {
+    overflow: hidden;
+    font-size: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .is-playing .lb-ring {
+    width: 40px;
+    height: 40px;
+  }
+  .gm-table.is-playing .lb-ring b {
+    font-size: 12px;
+  }
+  .is-playing .live-notice:not(:has(> :not([hidden]):not(:empty))) {
+    display: none;
+  }
+  .is-playing > p:empty {
+    display: none;
+  }
+  .is-playing .gm-play {
+    margin-top: 8px;
+  }
+  /* Resign and the watcher count go under the board. */
+  .is-playing :is(.lb-stage > .lb-small, .lb-stage > .lb-actions) {
+    order: 1;
+    margin-top: 12px;
+    text-align: center;
   }
 }
 
