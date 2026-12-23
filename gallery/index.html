@@ -24,6 +24,8 @@
 <link rel="stylesheet" href="css/motion.css">
 <link rel="stylesheet" href="css/admin.css">
 <link rel="stylesheet" href="css/upload.css">
+<link rel="stylesheet" href="css/live.css">
+<link rel="stylesheet" href="css/games-cards.css">
 </head>
 <body>
 <a class="skip" href="#view">Skip to content</a>
@@ -58,6 +60,21 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13c0-2.5 2.2-4 5-4s5 1.5 5 4"/></svg>
         People
       </a>
+      <a href="#/review" data-route="review">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2l1.8 1.8 3.2-3.6"/></svg>
+        Review
+        <span class="count pill" data-count hidden><span data-count-n></span><span class="sr-only"> open questions</span></span>
+      </a>
+      <a href="#/chat" data-route="chat" data-role="member" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+        Chat
+        <span class="count pill" data-unread hidden><span data-unread-n></span><span class="sr-only"> unread messages</span></span>
+      </a>
+      <a href="#/games" data-route="games" data-role="member" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="5" width="12" height="7" rx="3"/><path d="M5 7v3M3.5 8.5h3M10.5 7.5v.01M11.5 9.5v.01"/></svg>
+        Games
+        <span class="count pill" data-invites hidden><span data-invites-n></span><span class="sr-only"> open invites</span></span>
+      </a>
       <a href="#/friends" data-route="friends">
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="8" r="1.8"/><circle cx="12" cy="4" r="1.8"/><circle cx="12" cy="12" r="1.8"/><path d="M5.7 7.2l4.6-2.4M5.7 8.8l4.6 2.4"/></svg>
         Friends
@@ -65,11 +82,6 @@
       <a href="#/places" data-route="places">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14s4.5-3.8 4.5-7.5a4.5 4.5 0 10-9 0C3.5 10.2 8 14 8 14z"/><circle cx="8" cy="6.5" r="1.5"/></svg>
         Places
-      </a>
-      <a href="#/review" data-route="review">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2l1.8 1.8 3.2-3.6"/></svg>
-        Review
-        <span class="count pill" data-count hidden><span data-count-n></span><span class="sr-only"> open questions</span></span>
       </a>
       <a href="#/upload" data-route="upload" data-role="member" hidden>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3M5 6l3-3 3 3"/><path d="M3 11v2h10v-2"/></svg>
@@ -81,6 +93,7 @@
       </a>
     </nav>
     <div class="side-foot" id="side-foot">
+      <span class="coins-badge" data-coins hidden></span>
       <button type="button" class="btn btn-quiet" data-theme-toggle>Theme: <span data-theme-label>System</span></button>
       <button type="button" class="btn btn-quiet" data-sign-out hidden>Sign out</button>
     </div>

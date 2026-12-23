@@ -181,6 +181,11 @@ jobs:
         env:
           PAGES_PROJECT: ${{ vars.PAGES_PROJECT }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          # Optional: the chat and games Worker. Unset means the site is published without it.
+          LIVE_WORKER: ${{ vars.LIVE_WORKER }}
         run: |
           python gallery/pipeline/ci_scan.py --publish-dir "$RUNNER_TEMP/site"
+          if [ -n "$LIVE_WORKER" ]; then
+            (cd gallery/live && npm ci --omit=dev && npx --yes wrangler@4.159.0 deploy --name "$LIVE_WORKER")
+          fi
           cd "$RUNNER_TEMP/site" && npx --yes wrangler@4.159.0 pages deploy --commit-dirty=true

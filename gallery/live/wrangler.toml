@@ -1,0 +1,17 @@
+name = "smriti-live"
+main = "src/index.js"
+compatibility_date = "2026-11-06"
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[durable_objects.bindings]]
+name = "TABLE"
+class_name = "Table"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub", "Table"]

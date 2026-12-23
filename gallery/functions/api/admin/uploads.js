@@ -3,6 +3,7 @@
 import { requireAdmin, errorResponse, jsonResponse } from '../../_shared/auth.js';
 import { storage, getJson, putJson, listAll } from '../../_shared/store.js';
 import { requestScan } from '../../_shared/github.js';
+import { award, awardMany } from '../../_shared/live.js';
 
 export async function onRequestGet({ request, env }) {
   const auth = await requireAdmin(request, env);
@@ -41,11 +42,18 @@ export async function onRequestPost({ request, env }) {
       const key = `review/batches/${crypto.randomUUID()}.json`;
       await putJson(store, key, { action: 'approve', photos, uploadKeys, by: auth.user.uid, at: new Date().toISOString() });
     } catch { return errorResponse(503, 'storage_unavailable'); }
+    await awardMany(env, body.uid, photos.map(photo => `upload:${photo}`), 'upload');
     await requestScan(env);
     return jsonResponse({ ok: true, approved: photos.length + uploadKeys.length, queued: uploadKeys.length });
   }
   if (!/^p[0-9a-f]{8}$/.test(body?.photo ?? '') || !['approve', 'reject'].includes(body.action)) return errorResponse(400, 'invalid_request');
-  await putJson(storage(env), `review/${body.photo}.json`, { action: body.action, by: auth.user.uid, at: new Date().toISOString() });
+  const store = storage(env);
+  await putJson(store, `review/${body.photo}.json`, { action: body.action, by: auth.user.uid, at: new Date().toISOString() });
+  if (body.action === 'approve' && env.HUB) {
+    const pending = await getJson(store, 'data/pending.json', null);
+    const uploader = (Array.isArray(pending?.items) ? pending.items : []).find(item => item?.photo === body.photo)?.uploader;
+    if (uploader) await award(env, uploader, `upload:${body.photo}`, 'upload');
+  }
   await requestScan(env);
   return jsonResponse({ ok: true });
 }
