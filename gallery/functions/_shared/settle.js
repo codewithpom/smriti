@@ -61,6 +61,7 @@ async function apply(deps, decisions, { approve = [], disputed = [], extraSets =
     }
     if (member && (chosen.has(id) || (member.status !== 'hidden' && used.has(id)))) {
       staff.push({ id, name: member.name });
+      people.push(id); // Marked like students, or every visit to New people would settle them again.
       if (member.status !== 'confirmed') statuses.set(`staff_extra/${id}`, 'confirmed');
     }
   }
