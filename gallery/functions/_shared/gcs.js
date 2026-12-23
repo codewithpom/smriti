@@ -5,7 +5,6 @@ const STORAGE_API = 'https://storage.googleapis.com';
 const STORAGE_SCOPE = 'https://www.googleapis.com/auth/devstorage.read_write';
 const TOKEN_LIFETIME_SECONDS = 3600;
 const tokenCache = new Map();
-const keyCache = new Map();
 
 const base64url = (bytes) => {
   let binary = '';
@@ -37,34 +36,17 @@ function privateKeyBytes(pem) {
   catch { throw new Error('firebase_storage_not_configured'); }
 }
 
-// Importing the key costs far more than signing with it, so several links share one import.
-async function signingKey(creds) {
-  let key = keyCache.get(creds.clientEmail);
-  if (key) return key;
-  key = (async () => {
-    try {
-      return await crypto.subtle.importKey(
-        'pkcs8', privateKeyBytes(creds.privateKey),
-        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
-      );
-    } catch {
-      keyCache.delete(creds.clientEmail);
-      throw new Error('firebase_storage_not_configured');
-    }
-  })();
-  keyCache.set(creds.clientEmail, key);
-  return key;
-}
-
-async function sign(creds, text) {
-  const key = await signingKey(creds);
-  return new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(text)));
-}
-
 async function accessToken(creds, fetcher, now) {
   const cached = tokenCache.get(creds.clientEmail);
   if (cached && now < cached.expiresAt) return cached.value;
 
+  let key;
+  try {
+    key = await crypto.subtle.importKey(
+      'pkcs8', privateKeyBytes(creds.privateKey),
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
+    );
+  } catch { throw new Error('firebase_storage_not_configured'); }
   const issuedAt = Math.floor(now / 1000);
   const head = jsonPart({ alg: 'RS256', typ: 'JWT' });
   const claims = jsonPart({
@@ -75,7 +57,7 @@ async function accessToken(creds, fetcher, now) {
     exp: issuedAt + TOKEN_LIFETIME_SECONDS,
   });
   const unsigned = `${head}.${claims}`;
-  const signature = await sign(creds, unsigned);
+  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
   const assertion = `${unsigned}.${base64url(signature)}`;
   let response;
   try {
@@ -113,30 +95,6 @@ async function storageRequest(fetcher, creds, now, url, init = {}) {
 
 function objectUrl(bucket, key) {
   return `${STORAGE_API}/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(key)}`;
-}
-
-// V4 signing wants RFC 3986 encoding, which also escapes the characters encodeURIComponent leaves alone.
-const encode = (value) => encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-
-const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-
-// A short-lived link to one object, so the browser can download it from Google without any credential of ours.
-export async function signedReadUrl(env, key, { expires = 60, now = Date.now } = {}) {
-  const creds = credentials(env);
-  const date = new Date(now()).toISOString().replace(/[-:]|\.\d{3}/g, '');
-  const scope = `${date.slice(0, 8)}/auto/storage/goog4_request`;
-  const path = `/${creds.bucket}/${key.split('/').map(encode).join('/')}`;
-  const query = [
-    ['X-Goog-Algorithm', 'GOOG4-RSA-SHA256'],
-    ['X-Goog-Credential', `${creds.clientEmail}/${scope}`],
-    ['X-Goog-Date', date],
-    ['X-Goog-Expires', String(expires)],
-    ['X-Goog-SignedHeaders', 'host'],
-  ].map(([name, value]) => `${encode(name)}=${encode(value)}`).join('&');
-  const canonical = ['GET', path, query, 'host:storage.googleapis.com', '', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
-  const signature = await sign(creds, ['GOOG4-RSA-SHA256', date, scope, hex(digest)].join('\n'));
-  return `${STORAGE_API}${path}?${query}&X-Goog-Signature=${hex(signature)}`;
 }
 
 export function firebaseStorage(env, { fetcher = fetch, now = Date.now } = {}) {
@@ -200,7 +158,4 @@ export function firebaseStorageConfigured(env) {
   try { credentials(env); return true; } catch { return false; }
 }
 
-export function resetFirebaseTokenCache() {
-  tokenCache.clear();
-  keyCache.clear();
-}
+export function resetFirebaseTokenCache() { tokenCache.clear(); }

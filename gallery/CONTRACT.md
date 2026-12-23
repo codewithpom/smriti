@@ -66,8 +66,8 @@ Result goes to `meta/progress` and, for export, into `data/corrections.json` (sa
 
 ### Endpoints (JSON; errors `{ok:false,error}` with 401/403/400/413)
 - `GET /api/data/<name>`: approved user. 404 for unknown name (allowlist: photos, people, graph, questions, clusters).
-- `GET /api/links?have=<name>:<hash>,...`: approved user, Firebase Storage only. `{ok, files: {<name>: {hash, url?}}}`; `url` is a private Google link that lasts 60 seconds and is left out for versions the browser already has. 404 means use `/api/data`.
-- `web/index.json` lists the current `web/<name>-<hash>.json` files (gzip, `hash` = first 16 hex of the SHA-256 of the plain JSON). The scan writes it last and keeps one older version. Anything else that rewrites `data/*.json` must also update it (`ci_scan.write_web`).
+- `GET /api/versions`: approved user. `{ok, files: {<name>: <version>}}`, where the version is the first 16 hex of the file's SHA-256. 404 when the deploy carries none. `GET /api/data/<name>` sends the same value as `x-data-version`.
+- `ci_scan.publish` writes the versions into the deploy as `WEB_FILES`. Anything else that rewrites `data/*.json` must also deploy the site, or browsers keep the older version until the next deploy.
 - `POST /api/upload`: approved user, multipart `file` (jpeg/png/webp by magic bytes, <= 10 MB). Stores `pending/...`. Returns `{ok:true,key}`.
 - `GET /api/admin/uploads`: admin. Lists `pending/` keys with size, uploader uid, time.
 - `POST /api/admin/uploads` body `{key, action:'approve'|'reject'}`: admin. approve = copy to `inbox/`, delete pending; reject = delete.

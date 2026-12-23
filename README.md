@@ -149,15 +149,9 @@ A run costs nothing when nothing is pending (the daily cron exits in seconds). U
 
 The daily run also checks Facebook once cookies and the page address are saved in Admin (with the page owner's permission). It stops early when nothing is new, new photos wait for approval, and Admin shows the last result.
 
-### Direct downloads (Firebase Storage)
+### How the gallery data loads
 
-With `PHOTOS_BACKEND=firebase`, browsers download the gallery data straight from Google through 60-second links and keep it on the device until sign-out, a different account or a block. The bucket must allow the site to read the replies. Put this in `cors.json`, with your own site address, and run `gcloud storage buckets update gs://<bucket> --cors-file=cors.json`:
-
-```json
-[{"origin": ["https://<project>.pages.dev"], "method": ["GET"], "responseHeader": ["Content-Type"], "maxAgeSeconds": 3600}]
-```
-
-Without it, or if anything else fails, the site uses `/api/data` as before.
+Every deploy carries the version of each data file. A first visit downloads the files through Cloudflare, which keeps one copy of each version near the visitors, so storage is read about once per version. The browser then keeps them until sign-out, a different account or a block, and later visits download only what changed. Approval is checked on every visit.
 
 Seed the complete private catalog before enabling ingest on an existing gallery. The scanner refuses to rebuild if any published photo is absent from the stored catalog, preserving the live archive and queued uploads until seeding is complete. The served JSON alone cannot replace the original pipeline state and face embeddings.
 

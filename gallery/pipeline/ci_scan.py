@@ -32,7 +32,6 @@ PEOPLE = Path(os.environ.get("RKMV_PEOPLE", GALLERY.parent / "hello" / "data"))
 run_faces = faces
 FX_KEY = "state/fx.tar.gz"
 FB_ARCHIVE_KEY = "state/fb_archive.sqlite3"
-WEB_INDEX_KEY = "web/index.json"
 
 
 def now():
@@ -101,46 +100,6 @@ class _FaceCache:
     def save(self):
         if self.before is not None and _fingerprint(DATA / "fx") != self.before:
             self.remote.pack_put(FX_KEY, DATA / "fx")
-
-
-def write_web(remote, files):
-    """Compressed, content-named copies that phones download directly. The list is written last,
-    so it never names a file that is not there yet."""
-    if not remote.direct_links:
-        return
-    old = remote.get_json(WEB_INDEX_KEY, {})
-    rows = dict(old.get("files", {}))
-    replaced = []
-    changed = False
-    for name in SITE_JSON:
-        if name not in files:
-            continue
-        data = files[name]
-        digest = hashlib.sha256(data).hexdigest()[:16]
-        row = rows.get(name)
-        if row and row["hash"] == digest:
-            continue
-        key = f"web/{name}-{digest}.json"
-        remote.put_gzip(key, data, "application/json")
-        if row:
-            replaced.append(row["key"])
-        rows[name] = {"hash": digest, "key": key, "size": len(data)}
-        changed = True
-    if not changed:
-        return
-    remote.put_json(WEB_INDEX_KEY, {"version": 1, "at": now(), "files": rows, "previous": replaced})
-    # One old version stays for phones that still hold the old list.
-    keep = {row["key"] for row in rows.values()} | set(replaced)
-    remote.delete([key for key in old.get("previous", []) if key not in keep])
-
-
-def _backfill_web(remote):
-    """Create the phone copies from what is already stored, the first time only."""
-    if not remote.direct_links or remote.get(WEB_INDEX_KEY) is not None:
-        return
-    files = {name: remote.get(f"data/{name}.json") for name in SITE_JSON}
-    if None not in files.values():
-        write_web(remote, files)
 
 
 def _facebook_status(remote, state, added):
@@ -437,7 +396,13 @@ def _copy_missing_images(remote, cache, dest):
     return len(copied_paths)
 
 
-def pages_config(env):
+def data_versions(remote):
+    """"photos:<hash>,...": tells the site which data is current without a storage read (functions/_shared/datafiles.js)."""
+    files = ((name, remote.get(f"data/{name}.json")) for name in SITE_JSON)
+    return ",".join(f"{name}:{hashlib.sha256(data).hexdigest()[:16]}" for name, data in files if data is not None)
+
+
+def pages_config(env, web_files=""):
     """Build Pages config from PHOTOS_BACKEND, separate from pipeline STORAGE_BACKEND.
 
     Explicit PHOTOS_BACKEND lets migration scans read/write Firebase while the API
@@ -477,6 +442,8 @@ def pages_config(env):
              f'UPLOAD_HOLD = "{values["UPLOAD_HOLD"]}"']
     if values["FIREBASE_STORAGE_BUCKET"]:
         lines.append(f'FIREBASE_STORAGE_BUCKET = "{values["FIREBASE_STORAGE_BUCKET"]}"')
+    if web_files:
+        lines.append(f'WEB_FILES = "{web_files}"')
     if values["LIVE_WORKER"]:
         # Chat and games live in a separate Worker; Pages only binds its Durable Objects.
         for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table")):
@@ -497,7 +464,7 @@ def publish(remote, dest):
         shutil.copytree(GALLERY / folder, public / folder, dirs_exist_ok=True)
     shutil.copytree(GALLERY / "functions", dest / "functions", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("tests", "*.md"))
-    (dest / "wrangler.toml").write_text(pages_config(os.environ), encoding="utf-8")
+    (dest / "wrangler.toml").write_text(pages_config(os.environ, data_versions(remote)), encoding="utf-8")
     cache = Path(os.environ.get("SMRITI_IMG_CACHE", Path.home() / ".cache" / "smriti-img"))
     count = _copy_missing_images(remote, cache, public / "img")
     obfuscate.copy_portraits(remote.get_json("data/people.json", []), public / "img", public / "avatars")
@@ -521,7 +488,6 @@ def scan(args, remote=None):
                 not args.recluster and not args.reembed and not args.eval):
             if fb_changed:
                 remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
-            _backfill_web(remote)
             _status(remote, "done", "done", steps, steps, started, counts)
             _safe_print("scan complete: new=0 duplicates=0 faces=0 published=0")
             output = os.environ.get("GITHUB_OUTPUT")
@@ -678,15 +644,10 @@ def scan(args, remote=None):
                 os.umask(old_mask)
         else:
             img_written = remote.push_dir(GALLERY / "img", "img/", only_changed=True) > 0
-        web_files = {}
         for name in (*SITE_JSON, "pending"):
             target = site_data / f"{name}.json"
             if target.exists():
-                data = target.read_bytes()
-                remote.put(f"data/{name}.json", data, "application/json")
-                if name in SITE_JSON:
-                    web_files[name] = data
-        write_web(remote, web_files)
+                remote.put(f"data/{name}.json", target.read_bytes(), "application/json")
         if site_data != DATA:
             shutil.rmtree(site_data.parent, ignore_errors=True)
         with tempfile.TemporaryDirectory() as tmp:

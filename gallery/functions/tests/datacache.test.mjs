@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadDirect, clearSavedData } from '../../js/datacache.js';
+import { loadData, clearSavedData } from '../../js/datacache.js';
 
 const NAMES = ['photos', 'people', 'graph', 'questions'];
 const H = { photos: 'a'.repeat(16), people: 'b'.repeat(16), graph: 'c'.repeat(16), questions: 'd'.repeat(16) };
@@ -27,42 +27,35 @@ function fakeCaches() {
 }
 const saved = (c) => [...c.all.values()].flatMap((m) => [...m.keys()]);
 
-function server({ hashes = H, linkStatus = 200, fail } = {}) {
-  const s = { hashes: { ...hashes }, linkStatus, fail, links: 0, downloads: [], auth: [] };
+function server({ hashes = H, status = 200, fail, labelled = true } = {}) {
+  const s = { hashes: { ...hashes }, status, fail, versions: 0, downloads: [], auth: [] };
   s.fetcher = async (input, init = {}) => {
-    const url = new URL(String(input), 'https://site.test');
-    if (url.pathname.endsWith('/links')) {
-      s.links += 1;
-      if (s.linkStatus !== 200) return Response.json({ ok: false }, { status: s.linkStatus });
-      const have = new Map((url.searchParams.get('have') || '').split(',').filter(Boolean).map((p) => p.split(':')));
-      return Response.json({ ok: true, files: Object.fromEntries(Object.entries(s.hashes).map(([n, hash]) => [n, have.get(n) === hash ? { hash } : { hash, url: `https://google.test/${n}` }])) });
-    }
-    assert.equal(url.host, 'google.test');
+    const url = new URL(String(input));
+    assert.equal(url.host, 'site.test');
     s.auth.push(new Headers(init.headers).get('authorization'));
-    const name = url.pathname.slice(1);
+    const isList = url.pathname === '/api/versions';
+    if (isList) s.versions += 1;
+    if (s.status !== 200) return Response.json({ ok: false }, { status: s.status });
+    if (isList) return Response.json({ ok: true, files: s.hashes });
+    const name = url.pathname.replace('/api/data/', '');
     s.downloads.push(name);
-    if (s.fail === name) return new Response('', { status: 403 });
-    return Response.json([{ name, hash: s.hashes[name] }]);
+    if (s.fail === name) return new Response('', { status: 500 });
+    return Response.json([{ name, hash: s.hashes[name] }], { headers: labelled ? { 'x-data-version': s.hashes[name] } : {} });
   };
   return s;
 }
-const load = (s, storage, uid = 'u1') => loadDirect({ names: NAMES, uid, token: 'secret', api: 'https://site.test/api', fetcher: s.fetcher, storage });
+const load = (s, storage, uid = 'u1') => loadData({ names: NAMES, uid, token: 'secret', api: 'https://site.test/api', fetcher: s.fetcher, storage });
 
 test('first visit downloads everything; the next downloads nothing but still asks the server', async () => {
   const s = server(); const c = fakeCaches();
   const first = await load(s, c);
   assert.deepEqual(Object.keys(first).sort(), [...NAMES].sort());
   assert.deepEqual([...s.downloads].sort(), [...NAMES].sort());
-  s.downloads.length = 0;
+  assert.equal(s.versions, 0, 'a first visit makes no extra trip');
+  s.downloads.length = 0; s.auth.length = 0;
   assert.deepEqual(await load(s, c), first);
   assert.deepEqual(s.downloads, []);
-  assert.equal(s.links, 2, 'approval is checked on every visit');
-});
-
-test('the login token is never sent to Google', async () => {
-  const s = server();
-  await load(s, fakeCaches());
-  assert.ok(s.auth.length && s.auth.every((v) => v === null));
+  assert.deepEqual(s.auth, ['Bearer secret'], 'approval is checked on every visit, with one request');
 });
 
 test('after a scan only the changed file downloads and the old copy goes', async () => {
@@ -90,7 +83,7 @@ test('a blocked or signed-out user gets nothing and the phone is wiped', async (
   for (const code of [401, 403]) {
     const s = server(); const c = fakeCaches();
     await load(s, c);
-    s.linkStatus = code;
+    s.status = code;
     assert.equal(await load(s, c), null);
     assert.equal(saved(c).length, 0);
   }
@@ -99,22 +92,36 @@ test('a blocked or signed-out user gets nothing and the phone is wiped', async (
 test('any other failure returns null so the old route is used, and keeps good copies', async () => {
   const s = server(); const c = fakeCaches();
   await load(s, c);
-  s.linkStatus = 503;
+  s.status = 503;
   assert.equal(await load(s, c), null);
   assert.equal(saved(c).length, 4);
   const broken = server({ fail: 'graph' });
   assert.equal(await load(broken, fakeCaches()), null, 'all or nothing: never a mix of versions');
-  assert.equal(await loadDirect({ names: NAMES, uid: 'u1', token: 't', api: 'https://site.test/api', fetcher: async () => { throw new Error('offline'); }, storage: fakeCaches() }), null);
+  assert.equal(await loadData({ names: NAMES, uid: 'u1', token: 't', api: 'https://site.test/api', fetcher: async () => { throw new Error('offline'); }, storage: fakeCaches() }), null);
 });
 
-test('a file missing from the list, or a damaged saved copy, also falls back', async () => {
-  const { graph, ...three } = H;
-  assert.equal(await load(server({ hashes: three }), fakeCaches()), null);
+test('a file missing from the list, or a damaged saved copy, is downloaded again', async () => {
   const s = server(); const c = fakeCaches();
   await load(s, c);
   for (const m of c.all.values()) for (const k of m.keys()) if (k.includes(H.photos)) m.set(k, new Response('{broken'));
+  delete s.hashes.graph;
+  s.downloads.length = 0;
+  assert.ok(await load(s, c));
+  assert.deepEqual([...s.downloads].sort(), ['graph', 'photos']);
+});
+
+test('a site without version labels still loads, and nothing is saved', async () => {
+  const c = fakeCaches();
+  assert.ok(await load(server({ labelled: false }), c));
+  assert.equal(saved(c).length, 0);
+});
+
+test('signing out while a download runs leaves nothing behind', async () => {
+  const s = server(); const c = fakeCaches();
+  const inner = s.fetcher;
+  s.fetcher = async (...a) => { const r = await inner(...a); await clearSavedData(c); return r; };
   assert.equal(await load(s, c), null);
-  assert.ok(!saved(c).some((k) => k.includes(H.photos)), 'the damaged copy is dropped so the next visit recovers');
+  assert.equal(saved(c).length, 0);
 });
 
 test('works without saved storage (private window) and when saving fails', async () => {

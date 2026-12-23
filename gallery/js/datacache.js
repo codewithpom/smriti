@@ -1,4 +1,4 @@
-// Keeps the gallery data on this device and downloads only what changed, straight from storage.
+// Keeps the gallery data on this device and downloads only what changed.
 // No imports, so the tests can load it in Node.
 const CACHE = 'smriti-data-v1';
 const BASE = 'https://smriti.invalid/data/'; // only a key inside the cache, never requested
@@ -17,63 +17,56 @@ async function quietly(action) {
   try { return await action(); } catch { return undefined; }
 }
 
-// Returns {name: data} for every name, or null for "use the old route". All or nothing, so versions never mix.
-export async function loadDirect({ names, uid, token, api, fetcher = fetch, storage = globalThis.caches }) {
+// Returns {name: data} for every name, or null for "load without saved copies". The server checks approval on
+// every visit: with the version list when copies are saved, otherwise with the downloads themselves.
+export async function loadData({ names, uid, token, api, fetcher = fetch, storage = globalThis.caches }) {
   try {
     const started = wipes;
     const cache = await quietly(() => storage.open(CACHE));
     const mine = `${BASE}${encodeURIComponent(uid)}/`;
-    const entry = (name, hash) => `${mine}${name}/${hash}`;
     const savedUrls = async () => (await quietly(async () => (await cache.keys()).map((request) => request.url))) ?? [];
+    const ask = async (path, timeout) => {
+      const response = await fetcher(`${api}/${path}`, {
+        headers: { authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(timeout),
+      });
+      if (response.status === 401 || response.status === 403) await clearSavedData(storage);
+      if (!response.ok) throw new Error('refused');
+      return response;
+    };
 
-    const have = new Map();
-    for (const url of await savedUrls()) {
-      if (!url.startsWith(mine)) continue;
-      const [name, hash] = url.slice(mine.length).split('/');
-      if (names.includes(name) && HASH.test(hash)) have.set(name, hash);
-    }
-    const query = [...have].map(([name, hash]) => `${name}:${hash}`).join(',');
-
-    // Asked on every visit, even with everything saved: this is where approval is checked.
-    const response = await fetcher(`${api}/links?have=${query}`, {
-      headers: { authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(8000),
-    });
-    if (response.status === 401 || response.status === 403) {
-      await clearSavedData(storage);
-      return null;
-    }
-    if (!response.ok) return null;
-    const { ok, files } = await response.json();
-    if (!ok || !names.every((name) => HASH.test(files?.[name]?.hash))) return null;
+    const saved = new Set((await savedUrls()).filter((url) => url.startsWith(mine)));
+    const current = saved.size ? (await (await ask('versions', 8000)).json()).files : {};
+    const kept = new Set();
 
     const read = async (name) => {
-      const { hash, url } = files[name];
-      const key = entry(name, hash);
-      if (!url) {
-        const saved = await cache.match(key);
-        if (!saved) throw new Error('not_saved');
+      const key = `${mine}${name}/${current[name]}`;
+      if (saved.has(key)) {
         try {
-          return await saved.json();
-        } catch (error) {
-          await quietly(() => cache.delete(key));
-          throw error;
-        }
+          const data = await (await cache.match(key)).json();
+          kept.add(key);
+          return data;
+        } catch { await quietly(() => cache.delete(key)); /* damaged: download it again */ }
       }
-      // The link is its own permission: the login token stays with our own site.
-      const download = await fetcher(url, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(20000) });
-      if (!download.ok) throw new Error('download_failed');
-      const text = await download.text();
+      const response = await ask(`data/${name}`, 30000);
+      const text = await response.text();
       const data = JSON.parse(text);
-      if (started === wipes) await quietly(() => cache.put(key, new Response(text, { headers: { 'content-type': 'application/json' } })));
+      const version = response.headers.get('x-data-version') ?? '';
+      if (HASH.test(version) && started === wipes) {
+        const fresh = `${mine}${name}/${version}`;
+        await quietly(() => cache.put(fresh, new Response(text, { headers: { 'content-type': 'application/json' } })));
+        kept.add(fresh);
+      }
       return data;
     };
     const result = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await read(name)])));
-    if (started !== wipes) return null;
+    if (started !== wipes) {
+      await quietly(() => storage.delete(CACHE)); // a save may have crossed with the wipe
+      return null;
+    }
 
     // Drop other accounts' copies and older versions.
-    const wanted = new Set(names.map((name) => entry(name, files[name].hash)));
     for (const url of await savedUrls()) {
-      if (!wanted.has(url)) await quietly(() => cache.delete(url));
+      if (!kept.has(url)) await quietly(() => cache.delete(url));
     }
     return result;
   } catch {

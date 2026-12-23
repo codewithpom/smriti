@@ -1,11 +1,10 @@
 """A scan moves only what it needs, writes the phone copies last, and runs the Facebook check by itself."""
 from collections import Counter
-import gzip
 import hashlib
 import io
 import json
-import re
 from contextlib import redirect_stdout
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -26,8 +25,6 @@ def args(**on):
 
 
 class CountingRemote(remote.LocalRemote):
-    direct_links = True
-
     def __init__(self, root):
         super().__init__(root)
         self.gets, self.puts, self.order = Counter(), Counter(), []
@@ -66,9 +63,6 @@ class Setup(unittest.TestCase):
             code = ci_scan.scan(args(**on), self.r)
         self.log = out.getvalue()
         return code
-
-    def index(self):
-        return self.r.get_json("web/index.json")
 
 
 class TrafficTest(Setup):
@@ -114,76 +108,29 @@ class TrafficTest(Setup):
         self.assertEqual([p.name for p in out.rglob("*.json")], ["p00000000.json"])
 
 
-class PhoneCopyTest(Setup):
-    def test_copies_are_compressed_versioned_and_listed_last(self):
+class DataVersionTest(Setup):
+    def test_versions_match_the_stored_files_and_follow_changes(self):
         self.assertEqual(self.scan(), 0)
-        index = self.index()
-        self.assertEqual(sorted(index["files"]), sorted(NAMES))
-        for name, row in index["files"].items():
-            raw = self.r.get(f"data/{name}.json")
-            digest = hashlib.sha256(raw).hexdigest()[:16]
-            self.assertEqual((row["hash"], row["key"]), (digest, f"web/{name}-{digest}.json"))
-            self.assertEqual(gzip.decompress(self.r.get(row["key"])), raw)
-        web = [key for key in self.r.order if key.startswith("web/")]
-        self.assertEqual(web[-1], "web/index.json")
+        first = ci_scan.data_versions(self.r)
+        self.assertEqual(first, ",".join(
+            f"{name}:{hashlib.sha256(self.r.get(f'data/{name}.json')).hexdigest()[:16]}" for name in NAMES))
+        self.r.put("data/photos.json", b"[1]")
+        changed = ci_scan.data_versions(self.r)
+        self.assertNotEqual(changed.split(",")[0], first.split(",")[0])
+        self.assertEqual(changed.split(",")[1:], first.split(",")[1:])
 
-    def test_only_changed_files_are_written_and_one_old_version_is_kept(self):
-        self.assertEqual(self.scan(), 0)
-        first = self.index()["files"]
-        self.r.reset()
-        with redirect_stdout(io.StringIO()):
-            ci_scan.write_web(self.r, {name: self.r.get(f"data/{name}.json") for name in NAMES})
-        self.assertEqual(sum(self.r.puts.values()), 0, "nothing changed, nothing written")
-        for turn in (b"[1]", b"[2]"):
-            files = {name: self.r.get(f"data/{name}.json") for name in NAMES}
-            files["photos"] = turn
-            self.r.reset()
-            ci_scan.write_web(self.r, files)
-            self.assertEqual(sorted(re.sub(r"-.*", "", k) for k in self.r.puts), ["web/index.json", "web/photos"])
-        keys = {key for key, _ in self.r.ls("web/")}
-        self.assertNotIn(first["photos"]["key"], keys)
-        self.assertEqual(len([k for k in keys if k.startswith("web/photos-")]), 2)
-        self.assertIn(first["people"]["key"], keys)
+    def test_the_site_settings_carry_the_versions(self):
+        env = {"PAGES_PROJECT": "site", "FIREBASE_PROJECT_ID": "p", "GITHUB_REPOSITORY": "o/r",
+               "PHOTOS_BACKEND": "firebase", "FIREBASE_STORAGE_BUCKET": "bucket", "LIVE_WORKER": "live"}
+        versions = "photos:" + "a" * 16
+        settings = tomllib.loads(ci_scan.pages_config(env, versions))
+        self.assertEqual(settings["vars"]["WEB_FILES"], versions)
+        self.assertEqual(len(settings["durable_objects"]["bindings"]), 2)
+        self.assertNotIn("WEB_FILES", tomllib.loads(ci_scan.pages_config(env))["vars"])
 
-    def test_a_failed_write_leaves_the_old_list(self):
-        self.assertEqual(self.scan(), 0)
-        before = self.index()
-        files = {name: b"[9]" for name in NAMES}
-        with patch.object(self.r, "put", side_effect=RuntimeError("down")):
-            with self.assertRaises(RuntimeError):
-                ci_scan.write_web(self.r, files)
-        self.assertEqual(self.index(), before)
-        for row in before["files"].values():
-            self.assertIsNotNone(self.r.get(row["key"]))
-
-    def test_an_empty_run_creates_missing_copies_once_without_pulling_state(self):
-        self.clear_uploads()
-        self.r.reset()
-        self.assertEqual(self.scan(), 0)
-        self.assertEqual(sorted(self.index()["files"]), sorted(NAMES))
-        self.assertEqual(self.r.gets["state/people_meta.json"] + self.r.gets[FX], 0)
-        self.r.reset()
-        self.assertEqual(self.scan(), 0)
-        self.assertEqual([k for k in self.r.puts if k.startswith("web/")], [])
-
-    def test_other_backends_get_no_copies(self):
-        self.r.direct_links = False
+    def test_no_extra_copies_are_stored(self):
         self.assertEqual(self.scan(), 0)
         self.assertEqual(self.r.ls("web/"), [])
-        self.assertFalse(remote.KVRemote.direct_links)
-        self.assertTrue(remote.FirebaseStorageRemote.direct_links)
-
-    def test_google_is_told_the_file_is_compressed(self):
-        class Session:
-            def request(self, method, url, **kw):
-                self.call = (method, url, kw)
-                return type("R", (), {"status_code": 200})()
-        session = Session()
-        remote.FirebaseStorageRemote("bucket-name", session=session).put_gzip("web/a.json", b"[1]", "application/json")
-        method, _, kw = session.call
-        self.assertEqual((method, kw["params"]["name"], kw["params"]["contentEncoding"]), ("POST", "web/a.json", "gzip"))
-        self.assertEqual(kw["headers"]["Content-Type"], "application/json")
-        self.assertEqual(gzip.decompress(kw["data"]), b"[1]")
 
 
 class FacebookTest(Setup):
