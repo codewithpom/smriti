@@ -212,6 +212,8 @@ function detail(host, id) {
       } catch {
         box.textContent = 'The replay could not be loaded. Reload the page.';
       }
+    } else if (Object.hasOwn(MOVE_LINES, row.game)) {
+      body.append(...moveLog(row, details));
     }
   }
 
@@ -271,4 +273,44 @@ function scorecard(row, details) {
       innings.fow?.length ? el('p', { class: 'lb-small', text: `Wickets: ${innings.fow.map((f) => `${f.score}/${f.wicket} ${nameOf(f.seat)} (${overs(f.balls)})`).join(', ')}` }) : null));
   });
   return out;
+}
+
+const COLOUR_NAMES = { r: 'Red', g: 'Green', b: 'Blue', y: 'Yellow' };
+const CARD_NAMES = { skip: 'Skip', rev: 'Reverse' };
+
+// One line of text for each log entry (formats: "Move logs" in live/CONTRACT.md).
+const MOVE_LINES = {
+  ludo(entry, nameOf) {
+    const rolled = `${nameOf(entry.s)} rolled ${entry.d}`;
+    if (entry.to === 56) return `${rolled}, brought a token home`;
+    if (entry.c?.length) return `${rolled}, captured ${entry.c.map(nameOf).join(' & ')}`;
+    return entry.t == null ? rolled : `${rolled}, moved a token`;
+  },
+  uno(entry, nameOf) {
+    const name = nameOf(entry.s);
+    if (entry.a === 'draw') return `${name} drew ${entry.n} ${entry.n === 1 ? 'card' : 'cards'}`;
+    if (entry.a === 'pass') return `${name} passed`;
+    const { c, v } = entry.card;
+    if (c !== 'w') return `${name} played ${COLOUR_NAMES[c]} ${CARD_NAMES[v] || v}`;
+    return `${name} played Wild${v === '+4' ? ' +4' : ''}, chose ${COLOUR_NAMES[entry.color]}`;
+  },
+  penfight(entry, nameOf) {
+    const out = entry.out || [];
+    const others = out.filter((seat) => seat !== entry.s);
+    const fell = [
+      others.length ? `knocked ${others.map(nameOf).join(' & ')} off the table` : '',
+      out.includes(entry.s) ? 'fell off the table' : '',
+    ].filter(Boolean).join(' and ');
+    return `${nameOf(entry.s)} flicked at ${Math.round(entry.power * 100)}% power${fell ? `, ${fell}` : ''}`;
+  },
+};
+
+function moveLog(row, details) {
+  if (!details.log?.length) return [el('p', { class: 'lb-empty', text: 'No move log for this match.' })];
+  const nameOf = (seat) => (row.players[seat] ? playerName(row.players[seat]) : `Seat ${seat + 1}`);
+  return [
+    el('h2', { text: 'Moves' }),
+    el('ol', { class: 'lb-moves', tabindex: '0', 'aria-label': 'Moves' },
+      details.log.map((entry) => el('li', { text: MOVE_LINES[row.game](entry, nameOf) }))),
+  ];
 }

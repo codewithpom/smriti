@@ -215,6 +215,7 @@ const state = {
   tables: [],
   invites: [],
   reports: [],
+  online: [],
   status: 'off',
 };
 
@@ -231,6 +232,7 @@ function apply(msg) {
     state.tables = msg.tables || [];
     state.invites = msg.invites || [];
     state.reports = msg.reports || [];
+    state.online = msg.online || [];
     if (ls.get(READ_KEY) == null) markRead();
   } else if (msg.t === 'chat') {
     if (state.chat.some((item) => item.id === msg.msg.id)) return;
@@ -247,6 +249,8 @@ function apply(msg) {
     upsertInvite(msg.table);
   } else if (msg.t === 'reports') {
     state.reports = msg.rows || [];
+  } else if (msg.t === 'online') {
+    state.online = msg.pids || [];
   }
   emit(msg.t, msg);
 }
@@ -277,6 +281,11 @@ export const hub = {
     if (disabled || hubSocket) return;
     hubSocket = createSocket('/api/live/hub', apply, (status) => {
       state.status = status;
+      // Without an open socket nobody is known to be online.
+      if (status !== 'open' && state.online.length) {
+        state.online = [];
+        emit('online', { t: 'online', pids: [] });
+      }
       emit('status', status);
     });
     hubSocket.start();
@@ -298,7 +307,7 @@ export const hub = {
     if (disabled) return;
     hubSocket?.close();
     hubSocket = null;
-    Object.assign(state, { me: null, chat: [], tables: [], invites: [], reports: [], status: 'off' });
+    Object.assign(state, { me: null, chat: [], tables: [], invites: [], reports: [], online: [], status: 'off' });
     emit('status', 'off');
   },
 };

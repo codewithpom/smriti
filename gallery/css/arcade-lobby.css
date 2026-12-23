@@ -844,3 +844,53 @@
 .games.lb { margin-inline: auto; }
 /* The rotated ring is its own layer; the seconds have to sit above it. */
 .lb-ring b { position: relative; z-index: 1; color: var(--lb-ink); font-size: 14px; }
+
+/* Voice bar and online dot */
+.lb-voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.lb-voice[hidden] {
+  display: none;
+}
+.lb-voice-peer {
+  padding: 4px 10px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--g-card);
+}
+.lb-voice-peer.is-speaking {
+  border-color: var(--g-lime);
+}
+.lb .lb-icon.is-on {
+  outline: 3px solid var(--g-lime);
+}
+.lb-dot-host {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.lb-online-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--g-card);
+  border-radius: 50%;
+  background: #22c55e;
+}
+.lb-moves {
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 10px 12px 10px 3.5em;
+  border-radius: 14px;
+  background: var(--lb-card);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}

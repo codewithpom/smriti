@@ -12,6 +12,8 @@ const REACTIONS = new Set(['gg', 'bro', 'clutch', 'duck', 'rip', 'fire', 'lol', 
 const REACT_MS = 2000;
 // Toss phases are decided for an absent seat and never count towards a forfeit.
 const TOSS_PHASES = new Set(['toss', 'choose']);
+const MAX_VOICE = 8;
+const MAX_SIGNAL = 32768; // SDP is large; everything else keeps the limit in readMessage
 
 const asPlayer = ({ uid, pid, label, team }) => ({ uid, pid, label, ...(team === undefined ? {} : { team }) });
 const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -22,6 +24,16 @@ function rng() {
 }
 
 const turnMs = (engine, state) => engine.turnMsFor?.(state) ?? engine.turnMs;
+
+function readSignal(message) {
+  if (typeof message !== 'string' || message.length > MAX_SIGNAL) return null;
+  try {
+    const value = JSON.parse(message);
+    return value?.t === 'voice.signal' ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export class Table {
   constructor(ctx, env) {
@@ -148,6 +160,8 @@ export class Table {
       && data.players.length < data.seats;
     if (hostReturns) await this.seat(user);
     else this.broadcast();
+    const talking = this.voiceSockets();
+    if (talking.length) send(server, this.voiceMessage(talking));
     return this.upgrade(client);
   }
 
@@ -215,13 +229,13 @@ export class Table {
     const user = ws.deserializeAttachment();
     if (!user || user.refused) return;
     await this.load();
-    const input = readMessage(message);
+    const input = readMessage(message) ?? readSignal(message);
     if (!input || !this.data) {
       send(ws, { t: 'error', code: 'bad_message' });
       return;
     }
     try {
-      const code = await this.handle(user, input);
+      const code = input.t.startsWith('voice.') ? this.voice(ws, user, input) : await this.handle(user, input);
       if (code) send(ws, { t: 'error', code });
     } catch {
       send(ws, { t: 'error', code: 'bad_message' });
@@ -242,6 +256,65 @@ export class Table {
     }
   }
 
+  // Voice membership is kept in the socket attachment only, so it survives hibernation.
+  voiceSockets(closing) {
+    return this.sockets(closing)
+      .filter(({ user }) => user.voice)
+      .sort((a, b) => a.user.voice.at - b.user.voice.at);
+  }
+
+  voiceMessage(talking) {
+    return { t: 'voice', peers: talking.map(({ user: { uid, pid, label, voice } }) => ({ uid, pid, label, muted: voice.muted })) };
+  }
+
+  broadcastVoice(closing) {
+    const value = this.voiceMessage(this.voiceSockets(closing));
+    for (const { ws } of this.sockets(closing)) send(ws, value);
+  }
+
+  // The Table only passes signalling; the audio goes from browser to browser.
+  voice(ws, user, input) {
+    switch (input.t) {
+      case 'voice.join': return this.voiceJoin(ws, user);
+      case 'voice.leave':
+        if (user.voice) {
+          ws.serializeAttachment({ ...user, voice: undefined });
+          this.broadcastVoice();
+        }
+        return undefined;
+      case 'voice.mute':
+        if (typeof input.muted !== 'boolean') return 'bad_message';
+        if (user.voice && user.voice.muted !== input.muted) {
+          ws.serializeAttachment({ ...user, voice: { ...user.voice, muted: input.muted } });
+          this.broadcastVoice();
+        }
+        return undefined;
+      case 'voice.signal': return this.voiceSignal(user, input);
+      default: return 'bad_message';
+    }
+  }
+
+  voiceJoin(ws, user) {
+    const others = this.voiceSockets().filter((other) => other.user.uid !== user.uid);
+    if (others.length >= MAX_VOICE) return 'voice_full';
+    const replaced = this.voiceSockets(ws).filter((other) => other.user.uid === user.uid);
+    for (const other of replaced) other.ws.serializeAttachment({ ...other.user, voice: undefined });
+    ws.serializeAttachment({ ...user, voice: user.voice ?? { muted: false, at: Date.now() } });
+    this.broadcastVoice();
+    // A list without its own uid tells a replaced tab to hang up and release the microphone.
+    for (const other of replaced) send(other.ws, this.voiceMessage(others));
+    return undefined;
+  }
+
+  voiceSignal(user, { to, data }) {
+    const key = data?.description ? 'description' : data?.candidate ? 'candidate' : null;
+    if (typeof to !== 'string' || !key || typeof data[key] !== 'object') return 'bad_message';
+    if (!user.voice || to === user.uid) return undefined;
+    const target = this.voiceSockets().find((other) => other.user.uid === to);
+    if (target) send(target.ws, { t: 'voice.signal', from: user.uid, data: { [key]: data[key] } });
+    return undefined;
+  }
+
   async webSocketClose(ws) {
     try {
       ws.close(1000);
@@ -250,6 +323,7 @@ export class Table {
     }
     const user = ws.deserializeAttachment();
     if (!user || user.refused) return;
+    if (user.voice) this.broadcastVoice(ws);
     await this.load();
     // A player who leaves mid-game keeps the seat until the timer runs out.
     if (this.data) this.broadcast(ws);

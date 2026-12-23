@@ -8,6 +8,7 @@ const STEP = 1 / 120;
 const MAX_STEPS = 600;
 const MAX_FLICKS = 60;
 const MAX_FRAMES = 60;
+const MAX_LOG = 2000;
 const STEPS_PER_FRAME = 5;
 // Tuned together: no opening flick can win, and a hard hit moves the target more than it carries the flicker after it.
 const MIN_SPEED = 22;
@@ -162,6 +163,15 @@ function simulate(bodies, out) {
   return thin(frames);
 }
 
+// Only the flicks are logged: a timeout does nothing in this game, so it adds no entry.
+export function record(state) {
+  const flicks = state.flicks;
+  return {
+    summary: `${flicks} ${flicks === 1 ? 'flick' : 'flicks'}`,
+    details: { kind: 'penfight', log: structuredClone(state.log || []) },
+  };
+}
+
 function result(state) {
   if (state.out[0] || state.out[1]) {
     // When both pens leave on one flick, the flicker loses.
@@ -197,6 +207,7 @@ export default {
       flicks: 0,
       out: [false, false],
       frames: [],
+      log: [],
     };
   },
 
@@ -237,6 +248,8 @@ export default {
 
     const out = [...state.out];
     const frames = simulate(bodies, out);
+    const newlyOut = out.flatMap((off, i) => (off && !state.out[i] ? [i] : []));
+    const log = [...(state.log || []), { s: seat, power, out: newlyOut }].slice(-MAX_LOG);
     const next = {
       pens: bodies.map((pen) => ({ x: round(pen.x, 4), y: round(pen.y, 4), a: round(wrapAngle(pen.a), 4) })),
       current: 1 - seat,
@@ -244,6 +257,7 @@ export default {
       flicks: state.flicks + 1,
       out,
       frames,
+      log,
     };
     const events = [{ type: 'flick', seat }];
     out.forEach((gone, i) => {
@@ -257,4 +271,6 @@ export default {
   timeout() {
     return null;
   },
+
+  record,
 };
