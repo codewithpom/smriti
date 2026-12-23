@@ -122,6 +122,7 @@ test('approving staff confirms them and sends them along; an unknown person is a
   vote('c1', 'a', 'STAFF_N_new');
   await settlePerson(deps, { pid: 'STAFF_N_new', email: 'x@example.com' });
   assert.equal(docs.get('staff_extra/STAFF_N_new').status, 'confirmed');
+  assert.equal(progress().people?.STAFF_N_new, true, 'marked, so the admin page does not settle them again');
   assert.deepEqual(queued[0].staff, [{ id: 'STAFF_N_new', name: 'New Staff' }]);
   await assert.rejects(settlePerson(deps, { pid: 'S9999', email: 'x@example.com' }), /not_found/);
 });
@@ -150,4 +151,11 @@ test('the full pass settles old votes in one file, keeps admin answers and recor
   assert.equal(queued.length, 1);
   assert.deepEqual(queued[0].scenes, { p4: 'chapel' });
   assert.equal(progress().fullTally, true);
+});
+
+test('the full pass marks approved students and confirmed staff as handled', async () => {
+  docs.set('people_extra/S1050', { reg_no: '1050', name: 'New', batch: 'MB27', addedBy: 'a', status: 'approved' });
+  docs.set('staff_extra/STAFF_N_old', { name: 'Old Staff', addedBy: 'a', status: 'confirmed' });
+  await settleAll(deps);
+  assert.deepEqual(progress().people, { S1050: true, STAFF_N_old: true });
 });
