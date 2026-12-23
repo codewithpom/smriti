@@ -43,3 +43,9 @@ Open plane: a 232px labelled sidebar on the ground (Gallery, People, Friends, Pl
 - **Home (`#/`)** is `views/discover.js`: shelves seeded per visit (Fresh picks, On this day, Spotlight person, a scene, a random day, Most recent) and a Shuffle button. `#/all` and any filtered `#/?...` open the dated grid.
 - **Motion:** `css/motion.css` (view and tile fade-in, button press, loading shimmer), shelf and card entrances in `discover.css`, hero animation in `landing.css`, lightbox double-tap zoom. Everything is switched off under `prefers-reduced-motion`.
 - **Header height:** `--header-h` is 72px (64px under 640px) so sticky month titles sit below the bar.
+
+## Games area: its own arcade look
+The quiet archive rules above do not apply under `.games`. Games are loud on purpose: bright fills, gradients, chunky buttons with a hard drop shadow, emoji, stickers, confetti and motion, with as little text as possible.
+- Shared colours and effects: `css/arcade.css` (`--g-*`) and `js/games/fx.js`. Lobby, table and history: `css/arcade-lobby.css`.
+- Text on a bright fill is dark ink in both themes. Each game has its own colour pair.
+- Still required: 44px targets, visible focus, phone first, light and dark, motion off under `prefers-reduced-motion`.

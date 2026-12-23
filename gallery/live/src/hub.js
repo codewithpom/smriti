@@ -6,6 +6,9 @@ const REWARD = { review: 5, upload: 20, win: 25, draw: 10 };
 const CAP = { review: 100, upload: 50, win: 10, draw: 10 };
 const HISTORY = 50;
 const KEPT = 500;
+const KEPT_GAMES = 500;
+const PAGE = 30;
+const OVERS = [1, 2, 5];
 const RATE_COUNT = 5;
 const RATE_MS = 10000;
 const STALE_MS = 60 * 60 * 1000;
@@ -32,6 +35,9 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY)',
   'CREATE TABLE IF NOT EXISTS lobby (id TEXT PRIMARY KEY, data TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS invites (table_id TEXT NOT NULL, pid TEXT NOT NULL, sender TEXT NOT NULL, cleared INTEGER NOT NULL, PRIMARY KEY (table_id, pid))',
+  // `uids` is ' uid uid ' so one instr() finds a player's games.
+  'CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, game TEXT NOT NULL, at INTEGER NOT NULL, private INTEGER NOT NULL, uids TEXT NOT NULL, data TEXT NOT NULL, details TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS history_at ON history (at)',
 ];
 
 // Returns the message object, or null for anything that is not a small JSON object with a string `t`.
@@ -80,8 +86,17 @@ export function autoPong(ctx) {
   ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
 }
 
-const asPlayer = ({ uid, pid, label }) => ({ uid, pid, label });
+const asPlayer = ({ uid, pid, label, team }) => ({ uid, pid, label, ...(team === undefined ? {} : { team }) });
 const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+
+// Hand cricket takes {overs}; no other game has options. Returns null for anything else.
+function tableOptions(game, options) {
+  if (game !== 'handcricket') return options === undefined ? {} : null;
+  if (options === undefined) return { overs: 2 };
+  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some((key) => key !== 'overs')) return null;
+  const overs = options.overs === undefined ? 2 : options.overs;
+  return OVERS.includes(overs) ? { overs } : null;
+}
 
 function newTableId() {
   const bytes = crypto.getRandomValues(new Uint8Array(10));
@@ -240,6 +255,8 @@ export class Hub {
       case 'invite.clear': return this.clearInvite(user, input);
       case 'board': return this.board(ws, input);
       case 'coins.board': return this.coinsBoard(ws);
+      case 'history': return this.history(ws, user, input);
+      case 'history.get': return this.historyRow(ws, user, input);
       default: return 'bad_message';
     }
   }
@@ -323,18 +340,22 @@ export class Hub {
     if (typeof game !== 'string' || !Object.hasOwn(GAMES, game)) return 'bad_message';
     if (!Number.isInteger(seats) || seats < GAMES[game].min || seats > GAMES[game].max) return 'bad_message';
     if (typeof input.private !== 'boolean') return 'bad_message';
+    const options = tableOptions(game, input.options);
+    if (!options) return 'bad_message';
     const open = this.lobby().some((entry) => entry.status === 'waiting' && entry.host.uid === user.uid && entry.players.length);
     if (open) return 'table_limit';
     const id = newTableId();
     const host = asPlayer(user);
-    const entry = { id, game, seats, private: input.private, host, players: [host], status: 'waiting', at: Date.now() };
+    const player = GAMES[game].teams ? { ...host, team: 0 } : host;
+    const entry = { id, game, seats, private: input.private, host, players: [player], status: 'waiting', at: Date.now() };
+    if (Object.keys(options).length) entry.options = options;
     // Listed before the first await, so a second request cannot slip past the limit.
     this.sql('INSERT INTO lobby (id, data) VALUES (?, ?)', id, JSON.stringify(entry));
     let created = false;
     try {
       const response = await this.table(id).fetch('https://live/init', {
         method: 'POST',
-        body: JSON.stringify({ id, game, seats, private: input.private, host }),
+        body: JSON.stringify({ id, game, seats, private: input.private, host, options }),
       });
       created = response.ok;
     } catch {
@@ -402,6 +423,66 @@ export class Hub {
     send(ws, { t: 'board', game: 'coins', rows });
   }
 
+  history(ws, user, input) {
+    const { game, mine, before } = input;
+    if (game !== null && !(typeof game === 'string' && Object.hasOwn(GAMES, game))) return 'bad_message';
+    if (typeof mine !== 'boolean' || (before !== null && !Number.isFinite(before))) return 'bad_message';
+    const me = ` ${user.uid} `;
+    const found = this.sql(
+      `SELECT data FROM history
+      WHERE (? IS NULL OR game = ?) AND (? IS NULL OR at < ?) AND (instr(uids, ?) > 0 OR (private = 0 AND ? = 0))
+      ORDER BY at DESC LIMIT ?`,
+      game,
+      game,
+      before,
+      before,
+      me,
+      mine ? 1 : 0,
+      PAGE + 1,
+    );
+    const rows = found.slice(0, PAGE).map((row) => JSON.parse(row.data));
+    send(ws, { t: 'history', game, mine, before, rows, more: found.length > PAGE });
+  }
+
+  historyRow(ws, user, input) {
+    const { id } = input;
+    if (typeof id !== 'string') return 'bad_message';
+    const [row] = this.sql('SELECT data, details FROM history WHERE id = ? AND (private = 0 OR instr(uids, ?) > 0)', id, ` ${user.uid} `);
+    if (!row) return 'not_found';
+    send(ws, { t: 'history.row', row: { ...JSON.parse(row.data), details: JSON.parse(row.details) } });
+  }
+
+  // Stores a finished game once and keeps the newest ones.
+  record({ id, game, players, winners, draw, ranked, reason, private: hidden, summary, details }) {
+    if (this.sql('SELECT id FROM history WHERE id = ?', id).length) return;
+    // Every game gets its own `at`, so paging by it skips nothing.
+    const [last] = this.sql('SELECT at FROM history ORDER BY at DESC LIMIT 1');
+    const at = Math.max(Date.now(), (last?.at ?? 0) + 1);
+    const seated = players.map((player) => asPlayer(player ?? {}));
+    const row = {
+      id,
+      game,
+      at,
+      players: seated,
+      winners: seated.flatMap((player, seat) => (winners.includes(player.uid) ? [seat] : [])),
+      draw: Boolean(draw),
+      reason: String(reason ?? ''),
+      ranked: Boolean(ranked),
+      summary: String(summary ?? '').slice(0, 200),
+    };
+    this.sql(
+      'INSERT INTO history (id, game, at, private, uids, data, details) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id,
+      game,
+      at,
+      hidden ? 1 : 0,
+      ` ${seated.map((player) => player.uid).join(' ')} `,
+      JSON.stringify(row),
+      JSON.stringify(details ?? null),
+    );
+    this.sql('DELETE FROM history WHERE at <= (SELECT at FROM history ORDER BY at DESC LIMIT 1 OFFSET ?)', KEPT_GAMES);
+  }
+
   // Pays once per (uid, key). A refusal writes nothing, so a capped item can be paid on a later day.
   pay(uid, key, kind) {
     if (this.sql('SELECT key FROM paid WHERE uid = ? AND key = ?', uid, key).length) return 0;
@@ -451,10 +532,11 @@ export class Hub {
   }
 
   result(body) {
-    const { id, game, players, winners, draw, ranked } = body ?? {};
+    const { id, game, players, winners, draw, ranked, played } = body ?? {};
     if (typeof id !== 'string' || !TABLE_ID.test(id) || !Object.hasOwn(GAMES, game) || !Array.isArray(players) || !Array.isArray(winners)) {
       return reply({ ok: false, error: 'bad_message' }, 400);
     }
+    if (played > 0) this.record(body);
     if (!ranked || this.sql('SELECT id FROM results WHERE id = ?', id).length) return reply({ ok: true });
     this.sql('INSERT INTO results (id) VALUES (?)', id);
     for (const player of players) {
