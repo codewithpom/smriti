@@ -3,6 +3,8 @@ import { el, label, imgUrl, cssUrl, avatar, postJSON, SAVE_FAIL, icon, ICON } fr
 import { API, DEMO } from '../config.js';
 import { getToken } from '../auth.js';
 import { link } from '../filters.js';
+import { loadDiary } from '../store.js';
+import { entryFor } from '../diary.js';
 
 let root = null, ui = null, ctx = null, cur = null, order = [], pos = 0, ro = null, prevFocus = null;
 let showFaces = false, infoOpen = false, idleTimer = null;
@@ -71,6 +73,7 @@ function build() {
   ui.origin = el('div', { class: 'lb-origin' }, ui.by, ui.download, ui.downloadStatus);
   ui.scene = el('p');
   ui.event = el('p');
+  ui.report = el('p', { class: 'muted small', hidden: true });
   ui.place = el('p');
   ui.alt = el('p', { class: 'lb-description' });
   ui.people = el('ul', { class: 'plain lb-people' });
@@ -90,7 +93,7 @@ function build() {
   ui.panel = el('aside', { class: 'lb-panel', id: 'lb-info', 'aria-label': 'Photo information', 'aria-hidden': 'true', inert: true },
     el('div', { class: 'lb-head' }, el('h2', { text: 'Info' }),
       control('Close photo information', ICON.close, () => toggleInfo(false))),
-    ui.date, ui.origin, ui.event, ui.scene, ui.place, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
+    ui.date, ui.origin, ui.event, ui.report, ui.scene, ui.place, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
   root = el('div', { class: 'lb gp-lightbox', role: 'dialog', 'aria-modal': 'true',
     'aria-label': 'Photo viewer', tabindex: '-1', onpointermove: activity, onpointerdown: activity,
     onfocusin: activity, onfocusout: activity }, ui.bar, ui.stage, ui.panel);
@@ -431,6 +434,7 @@ function show(id) {
   ui.scene.hidden = !p.scene;
   ui.event.replaceChildren(...(p.event?.name ? ['Event: ', el('a', { href: link({ event: [p.event.id] }), text: p.event.name })] : []));
   ui.event.hidden = !p.event?.name;
+  showReport(p);
   ui.place.textContent = typeof p.place === 'string' ? p.place : '';
   ui.place.hidden = !ui.place.textContent;
   ui.originFor = null;
@@ -475,6 +479,19 @@ async function photoRequest(p, query = '') {
 }
 
 // Asked for only while the info panel is open, once per shown photo.
+// What the school's report says about this photo's event.
+function showReport(p) {
+  const { report } = ui;
+  report.hidden = true;
+  report.dataset.photo = p.id;
+  if (p.event?.id) loadDiary().then((rows) => {
+    const text = entryFor(rows, p.event.id)?.text;
+    if (!text || report.dataset.photo !== p.id) return; // another photo was opened meanwhile
+    report.textContent = `From the school's report: ${text}`;
+    report.hidden = false;
+  });
+}
+
 async function loadOrigin() {
   const p = cur, mine = ui;
   if (!p || mine.originFor === p) return;

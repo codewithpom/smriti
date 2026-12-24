@@ -59,6 +59,9 @@ def merged(remote, out):
         store = remote.get_json("state/places.json") or {"version": 1, "photos": {}}
         store["photos"].update({pid: row for pid, row in places["photos"].items() if pid in known})
         files["state/places.json"] = store
+    diary = _read(out / "diary.json")
+    if diary and diary["entries"]:
+        files["state/diary.json"] = diary
     return {key: value for key, value in files.items() if remote.get_json(key) != value}
 
 
@@ -75,7 +78,7 @@ def main(argv=None, remote=None, now=None):
         return 1
     files = merged(remote, args.out)
     for key, value in files.items():
-        print(f"{Path(key).stem}: {len(value.get('photos') or value.get('events') or [])} rows")
+        print(f"{Path(key).stem}: {len(value.get('photos') or value.get('events') or value.get('entries') or [])} rows")
     if not files:
         print("nothing to send")
         return 0

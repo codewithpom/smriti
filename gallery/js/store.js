@@ -209,7 +209,7 @@ async function startLive() {
 onUser((user) => {
   stopLive();
   // The static files of the demo and review server do not depend on who is signed in; reloading would reset the list.
-  if (!REVIEW) { loading = null; vectors = null; Object.assign(store, readOthers(null)); }
+  if (!REVIEW) { loading = null; vectors = null; diary = null; Object.assign(store, readOthers(null)); }
   if (!user) clearSavedData(); // also covers a session that ended without the Sign out button
 });
 
@@ -218,6 +218,13 @@ let vectors = null;
 export const loadVectors = () => (vectors ||= get('vectors', false).then((file) => {
   if (!file) vectors = null; // one failed request must not switch it off until a reload
   return file;
+}));
+
+// The school diary (pipeline/diary.py), asked for when a page needs it. [] when there is none.
+let diary = null;
+export const loadDiary = () => (diary ||= get('diary', false).then((file) => {
+  if (!file) diary = null;
+  return Array.isArray(file?.entries) ? file.entries : [];
 }));
 
 let loading = null;
@@ -259,7 +266,7 @@ async function doLoad() {
 
 export function load(force = false) {
   if (!loading || force) {
-    if (force) vectors = null;
+    if (force) vectors = diary = null;
     loading = doLoad().then((s) => {
       startLive();
       return s;
