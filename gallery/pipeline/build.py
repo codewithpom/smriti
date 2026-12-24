@@ -2,7 +2,8 @@
 
   python pipeline/build.py        (run after `faces.py match`; the review server runs both after answers)
 
-Writes data/{photos,people,graph,questions,clusters}.json
+Writes data/{photos,people,graph,questions,clusters}.json, which members see, and data/others.json (admins only).
+People marked "hidden" appear in others.json alone; their faces are published as unnamed.
 """
 import json
 import math
@@ -39,6 +40,17 @@ def main():
     faces = load("faces.json", {})
     meta = load("people_meta.json", {})
     corr = load("corrections.json", {})
+    hidden = {pid for pid, m in meta.items() if m.get("hidden")}
+    hidden |= {f"S{r['reg_no']}" for r in load("extra_others.json", [])} - set(meta)
+    theirs = defaultdict(list)   # photo -> the faces of hidden people, for others.json
+    for photo_id, fs in faces.items():
+        for n, f in enumerate(fs):
+            if f["person"] in hidden:   # nothing about the face may say why it has no name
+                if f["status"] in GOOD:
+                    theirs[photo_id].append({"i": f["i"], "person": f["person"]})
+                fs[n] = {**f, "person": None, "status": "unknown", "score": 0.0, "cands": [], "cluster": None}
+            else:
+                fs[n] = {**f, "cands": [c for c in f.get("cands", []) if c[0] not in hidden]}
     tags = {}
     for p in sorted(DATA.glob("tags_shard_*.json")):
         tags.update(json.loads(p.read_text(encoding="utf-8")))
@@ -120,6 +132,8 @@ def main():
         friends[e["b"]].append({"id": e["a"], "weight": e["weight"], "shared": e["shared"], "tier": e["tier"]})
     people = []
     for pid, m in meta.items():
+        if pid in hidden:
+            continue
         top = sorted(friends.get(pid, []), key=lambda f: -f["weight"])[:8]
         people.append({**m, "photos": person_n.get(pid, 0), "avatar": f"img/people/{pid}.webp",
                        "community": comm.get(pid), "friends": top})
@@ -183,6 +197,11 @@ def main():
                               "options": list(dict.fromkeys(opts))[:3], "all": SCENES})
     questions = [q for q in questions if q["id"] not in set(corr.get("skipped", []))]
     questions.sort(key=lambda q: -q["priority"])
+    # Single faces wait until the face groups are done. They stay in the file, so votes already cast still settle.
+    if any(q["type"] == "cluster" for q in questions):
+        for q in questions:
+            if q["type"] == "face":
+                q["held"] = True
 
     pending_out = []
     for e in pending:
@@ -199,8 +218,15 @@ def main():
                             "faces": [{"person": f.get("person"), "status": f.get("status")} for f in fs],
                             **({"dupOf": e["dup_of"]} if e.get("dup_of") else {})})
     (DATA / "pending.json").write_text(json.dumps({"items": pending_out}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    theirs = {photo: rows for photo, rows in theirs.items() if photo in by_id}
+    seen_in = defaultdict(int)
+    for rows in theirs.values():
+        for pid in {r["person"] for r in rows}:
+            seen_in[pid] += 1
+    others = [{"id": pid, "name": m["name"], "reg_no": m.get("reg_no", ""), "photos": seen_in.get(pid, 0)}
+              for pid, m in meta.items() if pid in hidden]
     out = {"photos.json": photos, "people.json": people, "graph.json": {"nodes": nodes, "edges": edges},
-           "questions.json": questions, "clusters.json": cl_out}
+           "questions.json": questions, "clusters.json": cl_out, "others.json": {"people": others, "faces": theirs}}
     for name, obj in out.items():
         (DATA / name).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     n_named = sum(1 for p in photos if p["people"])

@@ -281,6 +281,18 @@ class ScanTest(unittest.TestCase):
         self.assertTrue(all("/thumb/" not in key and "/web/" not in key for key, _ in self.local.ls("img/")))
         self.assertFalse((ci_scan.PIPE / ".secrets" / "img-key.txt").exists())
 
+    def test_rematch_embeds_new_references_and_others_stay_unversioned(self):
+        args = type("Args", (), {"eval": False, "recluster": False, "reembed": False, "fetch_facebook": False, "rematch": True})()
+        for key, _ in self.local.ls("pending/"):
+            self.local.delete([key])
+        with patch.object(FakeFaces, "refs", create=True) as refs, patch.object(FakeFaces, "match") as match, \
+                patch.object(ci_scan, "run_faces", FakeFaces):
+            self.assertEqual(ci_scan.scan(args, self.local), 0)
+        refs.assert_called_once()
+        match.assert_called_once()
+        self.assertIsNotNone(self.local.get("data/others.json"))
+        self.assertNotIn("others", ci_scan.data_versions(self.local))
+
     def test_publish_never_ships_data_and_binds_storage(self):
         for name in ("css", "js", "functions/api", "functions/tests"):
             (self.gallery / name).mkdir(parents=True, exist_ok=True)

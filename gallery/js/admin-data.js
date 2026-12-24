@@ -12,7 +12,7 @@ export async function listUsers() {
 
 // Admin only: one roster doc per registration number lets that student register. 400 writes per batch (limit is 500).
 export async function seedRoster(people) {
-  const students = people.filter((p) => p.kind === 'student' && p.reg_no);
+  const students = people.filter((p) => p.kind === 'student' && p.reg_no && !p.hidden);
   for (let i = 0; i < students.length; i += 400) {
     const batch = writeBatch(db);
     students.slice(i, i + 400).forEach((p) => batch.set(doc(db, 'roster', String(p.reg_no)), { pid: p.id, name: p.name }));

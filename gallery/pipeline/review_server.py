@@ -54,6 +54,7 @@ def answer(body):
         if p == "skip":
             corr["skipped"].append(q["id"])
         elif p in ("none", "unknown_maharaj", "unknown_staff") or p in meta:
+            people_store.reveal(DATA, [p])
             for k in keys:
                 corr["faces"][k] = p
             entry["keys"] = keys

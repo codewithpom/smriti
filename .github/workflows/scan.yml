@@ -9,6 +9,7 @@ on:
       fetch_facebook: { description: "Fetch saved Facebook page", type: boolean, default: false }
       recluster: { description: "Recluster unknown faces", type: boolean, default: false }
       reembed: { description: "Re-embed originals (R2 or Firebase Storage)", type: boolean, default: false }
+      rematch: { description: "Match all faces again after adding reference portraits", type: boolean, default: false }
       eval: { description: "Run match evaluation", type: boolean, default: false }
       migrate_from: { description: "Migrate from a backend", type: choice, options: ["", kv, r2, firebase], default: "" }
       verbose: { description: "Print pipeline stdout", type: boolean, default: false }
@@ -37,6 +38,7 @@ jobs:
       FETCH_FACEBOOK: ${{ github.event_name == 'schedule' || inputs.fetch_facebook }}
       RECLUSTER: ${{ inputs.recluster }}
       REEMBED: ${{ inputs.reembed }}
+      REMATCH: ${{ inputs.rematch }}
       EVAL: ${{ inputs.eval }}
       MIGRATE_FROM: ${{ inputs.migrate_from }}
       VERBOSE: ${{ inputs.verbose }}
@@ -55,6 +57,7 @@ jobs:
               'fetch_facebook': str(truthy('FETCH_FACEBOOK')).lower(),
               'recluster': str(truthy('RECLUSTER')).lower(),
               'reembed': str(truthy('REEMBED')).lower(),
+              'rematch': str(truthy('REMATCH')).lower(),
               'eval': str(truthy('EVAL')).lower(),
               'migrate_from': os.environ.get('MIGRATE_FROM', ''),
               'verbose': str(truthy('VERBOSE')).lower(),
@@ -173,6 +176,7 @@ jobs:
           [ "${{ inputs.fetch_facebook }}" = "true" ] && args+=(--fetch-facebook)
           [ "${{ inputs.recluster }}" = "true" ] && args+=(--recluster)
           [ "${{ inputs.reembed }}" = "true" ] && args+=(--reembed)
+          [ "${{ inputs.rematch }}" = "true" ] && args+=(--rematch)
           [ "${{ inputs.eval }}" = "true" ] && args+=(--eval)
           [ "${{ inputs.verbose }}" = "true" ] && args+=(--verbose)
           [ -n "${{ inputs.migrate_from }}" ] && args+=(--migrate-from "${{ inputs.migrate_from }}")

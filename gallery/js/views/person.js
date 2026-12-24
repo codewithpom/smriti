@@ -6,17 +6,17 @@ const TIER = { close: 'pill-positive', classmates: '', 'seen together': 'pill-ou
 
 export function mount(root, ctx) {
   const { store } = ctx;
-  const p = store.peopleById.get(ctx.parts[1]);
+  const p = store.peopleById.get(ctx.parts[1]) || store.others.get(ctx.parts[1]);
   if (!p) {
     root.append(
       el('div', { class: 'page-head' }, el('h1', { text: 'Person not found' })),
       el('p', {}, el('a', { class: 'btn', href: '#/people', text: 'Back to people' })));
     return { title: 'Person not found' };
   }
-  const photos = store.photos.filter((x) => x.people.includes(p.id));
+  const photos = store.photos.filter((x) => (p.hidden ? p.photoIds.has(x.id) : x.people.includes(p.id)));
   store.list = photos;
   const meta = [p.kind === 'staff' ? 'Staff' : 'Student', p.batch, p.section || p.role, plural(photos.length, 'photo'),
-    p.community != null && `Friend group ${Number(p.community) + 1}`].filter(Boolean).join(' · ');
+    p.hidden && 'Hidden from members', p.community != null && `Friend group ${Number(p.community) + 1}`].filter(Boolean).join(' · ');
 
   const portrait = avatar(p, 'avatar-lg gp-person-avatar');
   portrait.setAttribute('width', '120');

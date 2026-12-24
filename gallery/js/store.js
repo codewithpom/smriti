@@ -9,6 +9,7 @@ import { commonTags } from './tags.js';
 export const store = {
   photos: [], people: [], graph: { nodes: [], edges: [] }, questions: [],
   byId: new Map(), peopleById: new Map(),
+  others: new Map(), hiddenFaces: new Map(), // admins only: see readOthers
   scenes: [], sceneIds: [], tags: [], dates: new Map(),
   list: [], // current filtered list, set by the view under the lightbox
 };
@@ -33,6 +34,24 @@ async function get(name, required) {
     if (required) throw e;
     return null;
   }
+}
+
+// data/others.json, the people hidden from members: {people, faces: {photo: [{i, person}]}}. Kept apart from
+// store.people, so search, review, games and lists show them only where a view asks for them.
+export function readOthers(file) {
+  const others = new Map((file?.people || []).map((p) => [p.id, { ...p, kind: 'student', hidden: true, avatar: null, photoIds: new Set() }]));
+  const hiddenFaces = new Map();
+  for (const [photo, rows] of Object.entries(file?.faces || {})) {
+    hiddenFaces.set(photo, new Map(rows.map((r) => [r.i, r.person])));
+    for (const r of rows) others.get(r.person)?.photoIds.add(photo);
+  }
+  return { others, hiddenFaces };
+}
+
+// Members never ask for the file. The review server runs on the admin's own computer.
+async function getOthers() {
+  const admin = REVIEW ? !DEMO : await isAdmin().catch(() => false);
+  return readOthers(admin ? await get('others', false) : null);
 }
 
 function index() {
@@ -190,7 +209,7 @@ async function startLive() {
 onUser((user) => {
   stopLive();
   // The static files of the demo and review server do not depend on who is signed in; reloading would reset the list.
-  if (!REVIEW) { loading = null; vectors = null; }
+  if (!REVIEW) { loading = null; vectors = null; Object.assign(store, readOthers(null)); }
   if (!user) clearSavedData(); // also covers a session that ended without the Sign out button
 });
 
@@ -217,11 +236,12 @@ async function getSaved() {
 }
 
 async function doLoad() {
+  const others = getOthers(); // alongside the other files, so it adds no wait for them
   const ready = await getSaved();
   const [photos, people, graph, questions] = ready ? DATA.map((name) => ready[name]) : await Promise.all([
     get('photos', true), get('people', true), get('graph', false), get('questions', false),
   ]);
-  let open = questions || [];
+  let open = (questions || []).filter((q) => !q.held); // single faces wait for the face groups (pipeline/build.py)
   if (!REVIEW && await getToken()) {
     // Hide questions this student already answered or that are settled (own votes + one progress read).
     const [mine, progress] = await Promise.all([
@@ -230,7 +250,7 @@ async function doLoad() {
     settled = (progress && progress.settled) || {};
     open = open.filter((q) => !mine[q.id] && !settled[q.id]);
   }
-  Object.assign(store, { photos, people, graph: graph || { nodes: [], edges: [] }, questions: open });
+  Object.assign(store, { photos, people, graph: graph || { nodes: [], edges: [] }, questions: open }, await others);
   index();
   applyLive(); // a forced reload keeps the people the listeners already have
   emit();
