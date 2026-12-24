@@ -22,6 +22,7 @@ const lazyViews = {
   upload: () => import('./views/upload.js'),
   chat: () => import('./views/chat.js'),
   games: () => import('./views/games.js'),
+  diary: () => import('./views/diary.js'),
 };
 const navFor = { person: 'people' };
 const REVIEW = location.hostname === '127.0.0.1' || DEMO; // local review server and the public demo: no sign-in gate

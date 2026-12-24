@@ -18,7 +18,7 @@ import shutil
 import sys
 from pathlib import Path
 
-DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending", "vectors", "others")
+DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending", "vectors", "diary", "others")
 # Only paths the pipeline itself writes. Captions and printed text pass through here too, and a crafted
 # "img/../.secrets/key" in one of them must stay plain text, never become a file that gets published.
 IMAGE_PATH = re.compile(r"img/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:webp|jpe?g|png)")

@@ -2,6 +2,8 @@
 // "All photos" (#/all) keeps the dated, filterable grid.
 import { el, imgUrl, label, plural, fmtDate } from '../util.js';
 import { link } from '../filters.js';
+import { loadDiary } from '../store.js';
+import { aroundToday } from '../diary.js';
 
 // mulberry32: tiny seeded PRNG, so a shared #/?seed=... link would show the same shelves.
 function rng(seed) {
@@ -90,11 +92,24 @@ export function mount(root, ctx) {
   const asks = store.questions.length
     ? el('a', { class: 'dv-ask', href: '#/review' }, el('b', {}, `Help name ${plural(store.questions.length, 'open question')}`), el('span', { class: 'muted small' }, 'Your answers teach the face matcher.'))
     : null;
+  const diary = el('section', { class: 'dv-shelf', 'aria-label': 'Around this day at school', hidden: true });
   root.append(
     el('div', { class: 'page-head dv-top' },
       el('div', {}, el('h1', { text: 'Home' }), el('p', { class: 'muted num', text: `${plural(store.photos.length, 'photo')} in the archive` })),
       el('div', { class: 'dv-actions' }, shuffle, el('a', { class: 'btn btn-primary', href: '#/all' }, 'All photos'))),
-    asks, host);
+    asks, diary, host);
   render();
+  loadDiary().then((rows) => {
+    const near = aroundToday(rows).slice(0, 4);
+    if (!near.length) return;
+    diary.append(
+      el('div', { class: 'dv-head' },
+        el('div', {}, el('h2', { text: 'Around this day at school' }), el('p', { class: 'muted small', text: "From the school's reports" })),
+        el('a', { href: '#/diary', class: 'dv-more', text: 'Open diary' })),
+      el('ul', { class: 'plain dv-diary' }, near.map((r) => el('li', {},
+        el('a', { class: 'dv-note', href: '#/diary?q=' + encodeURIComponent(`${r.title} ${r.date.slice(0, 4)}`) },
+          el('span', { class: 'muted small num', text: fmtDate(r.date) }), el('b', { text: r.title }))))));
+    diary.hidden = false;
+  });
   return { title: 'Home' };
 }
