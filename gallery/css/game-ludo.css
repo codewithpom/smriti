@@ -1,3 +1,41 @@
+/* The board keeps the same bright colours in both themes. */
+.bg-root {
+  --lx-q0: #ee2f55;
+  --lx-q1: #1e7bf2;
+  --lx-q2: #14a85c;
+  --lx-q3: #f59e00;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 720px;
+  margin-inline: auto;
+  color: var(--text);
+}
+.bg-root .q0 { --seat: var(--lx-q0); }
+.bg-root .q1 { --seat: var(--lx-q1); }
+.bg-root .q2 { --seat: var(--lx-q2); }
+.bg-root .q3 { --seat: var(--lx-q3); }
+.bg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-root *,
+  .bg-root *::before,
+  .bg-root *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 /* ---- ludo ----
    One screen: players at the board's corners, the die at the bottom in thumb reach, your choice of token under it.
    The board takes what is left of .gm-play (the size container "play"), so it never scrolls. */

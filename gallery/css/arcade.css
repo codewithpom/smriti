@@ -48,7 +48,8 @@
   overflow: hidden; pointer-events: none; z-index: 31; container-type: inline-size;
 }
 .games .good { --fx-tone: var(--g-lime); }
-.games .bad { --fx-tone: var(--g-pink); }
+/* The light theme's pink is too dark behind ink words. */
+.games .bad { --fx-tone: #ff5c9d; }
 .games .fx-chip { align-items: start; }
 .games .fx-word { max-width: 92%; text-align: center; font-weight: 900; line-height: 1.05; overflow-wrap: anywhere; }
 .games .fx-chip .fx-word, .games .fx-stamp .fx-word { color: #1d1233; background: var(--fx-tone); }
