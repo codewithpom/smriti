@@ -53,25 +53,17 @@ On `127.0.0.1` the app skips sign-in and reads the static files. Review answers 
 
 ## How it works
 
-```mermaid
-flowchart LR
-  S[Student browser] -- Google sign-in --> FA[Firebase Auth]
-  S -- votes, own profile --> FS[(Firestore + security rules)]
-  S -- Bearer ID token --> PF[Cloudflare Pages Functions]
-  PF -- verify RS256 token --> FA
-  PF -- approved? with user's own token --> FS
-  PF --> KV[(KV or R2: uploads, data JSON, status, state)]
-  S -- static assets --> CP[Cloudflare Pages]
-  A[Admin dashboard] --> FS
-  A --> PF
-  PF -- upload / review: dispatch --> GA
-  subgraph GA [GitHub Actions: scan.yml -> ci_scan.py]
-    I[ingest + dedupe] --> AS[assets] --> F[faces] --> B[build]
-  end
-  KV <--> GA
-  GA -- wrangler pages deploy --> CP
-  A -- Export: settled answers --> KV
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/architecture-map-dark.png">
+  <img src="docs/img/architecture-map-light.png" alt="Map of Smriti: the browser, Cloudflare, Google and GitHub Actions, with arrows for sign-in, pages, data, votes and scans. The path for opening the site is in red.">
+</picture>
+
+**[Open the interactive map](https://claude.ai/artifact/ErEvBz5mSVv6eJRFUK5i8s)** and pick a job, such as uploading a photo or playing a game, to see its path.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/architecture-scan-dark.png">
+  <img src="docs/img/architecture-scan-light.png" alt="Flowchart of a scan: check Facebook, stop if nothing is new, otherwise load saved work, drop duplicates, find faces, match them, wait for approval, rebuild and publish.">
+</picture>
 
 Design notes and the reasoning behind each choice: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The build contract the parts were written against: [`gallery/CONTRACT.md`](gallery/CONTRACT.md).
 
