@@ -21,7 +21,7 @@ def prepare(people, extras):
     roster, mismatches = {}, []
     for source in (people, extras):
         for key, item in records(source):
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or item.get("hidden"):   # hidden people must never be able to register
                 continue
             pid = str(item.get("pid", item.get("id", key)))
             match = STUDENT_PID.fullmatch(pid)

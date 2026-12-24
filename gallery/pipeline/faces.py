@@ -1,6 +1,7 @@
 """Face pipeline.
 
   python pipeline/faces.py extract   # slow: detect + embed every face (InsightFace buffalo_l), writes embeddings
+  python pipeline/faces.py refs      # embed new reference portraits only (then match)
   python pipeline/faces.py match     # fast: match to the student/staff list, apply corrections.json, cluster unknowns
 
 Names come only from D:\\hello (portraits + name/reg/section). Nothing else from that folder is used.
@@ -110,6 +111,14 @@ def load_people():
             people[pid] = {"id": pid, "kind": "student", "name": s.get("name") or old.get("name") or f"Reg {s['reg_no']}",
                            "reg_no": s["reg_no"], "batch": s.get("batch") or old.get("batch") or "MB27", "section": s.get("section"),
                            "portrait_src": own if own.exists() else people.get(pid, {}).get("portrait_src")}
+    others = DATA / "extra_others.json"   # other batches: recognised, but only admins see them (build.py). No batch.
+    if others.exists():
+        for s in json.loads(others.read_text(encoding="utf-8")):
+            pid = f"S{s['reg_no']}"
+            own = DATA / "extra_refs" / f"{s['reg_no']}.jpg"
+            people.setdefault(pid, {"id": pid, "kind": "student", "name": s.get("name") or f"Reg {s['reg_no']}",   # a known student wins
+                                    "reg_no": s["reg_no"], "batch": None, "section": None, "hidden": True,
+                                    "portrait_src": own if own.exists() else None})
     for pid in load_aliases(ids):   # duplicates and hand-linked people disappear last, whichever file they came from
         people.pop(pid, None)
     return people
@@ -242,7 +251,9 @@ def _people_outputs(people):
     out = GALLERY / "img" / "people"; out.mkdir(parents=True, exist_ok=True)
     for pid, person in people.items():
         src = person["portrait_src"]
-        if src and Path(src).exists() and not (out / f"{pid}.webp").exists():
+        if person.get("hidden"):
+            (out / f"{pid}.webp").unlink(missing_ok=True)   # no avatar: images are served without a login check
+        elif src and Path(src).exists() and not (out / f"{pid}.webp").exists():
             with Image.open(src) as im:
                 im = ImageOps.exif_transpose(im).convert("RGB"); im.thumbnail((240, 240))
                 im.save(out / f"{pid}.webp", quality=80)
@@ -317,6 +328,14 @@ def extract(reembed=False):
     (DATA / "faces_raw.json").write_text(json.dumps(rows))
     print(f"done: {len(embs)} faces in {len(rows)} photos; references {ref_count}/{len(people)}; "
           f"missing portraits {ref_missing}; skipped missing {missing}, OOM {oom}")
+
+
+def refs():
+    """Embed new reference portraits, exactly as extract does, without scanning any photo."""
+    people = load_people()
+    count, missing, changed = _references(people, _model_loader(), get_ada_session())
+    _people_outputs(people)
+    print(f"updated {changed} references, now {count}/{len(people)}; still missing {missing}")
 
 
 def fixrefs():
@@ -458,16 +477,21 @@ def match():
         face_fix = {key: aliases.get(pid, pid) if pid != "none" else pid for key, pid in face_fix.items()}
 
     bank_e, bank_p = prototype_bank(raw, emb, ref_emb, ref_ids, face_fix)
+    meta_path = DATA / "people_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    hidden = {pid for pid, person in meta.items() if person.get("hidden")}
 
     out = {}
     by_face = {(row["photo"], i): f for row in raw for i, f in enumerate(row["faces"])}
     for row in raw:
         res = []
+        claims = []   # (face result, hidden person, score): applied after everyone else has been matched
         for i, f in enumerate(row["faces"]):
             key = f"{row['photo']}:{i}"
             r = {"i": i, "bbox": f["bbox"], "person": None, "score": 0.0, "status": "unknown", "cands": [], "cluster": None}
             fixed = face_fix.get(key)
-            ranked = rank_persons(bank_e, bank_p, emb[f["e"]])
+            everyone = rank_persons(bank_e, bank_p, emb[f["e"]])
+            ranked = [kv for kv in everyone if kv[0] not in hidden]   # hidden people change nothing for the others
             r["cands"] = [[p, round(s, 3)] for p, s in ranked[:3]]
             if fixed == "none":
                 r["status"] = "rejected"
@@ -476,8 +500,12 @@ def match():
             elif fixed:
                 r.update(person=fixed, status="confirmed", score=1.0)
             else:
-                person, score, status = decide(ranked, f["px"], t_high=T_HIGH + (LOWQ_EXTRA if face_q(f) < Q_CORE else 0))
+                t_high = T_HIGH + (LOWQ_EXTRA if face_q(f) < Q_CORE else 0)
+                person, score, status = decide(ranked, f["px"], t_high=t_high)
                 r.update(person=person, score=score, status=status)
+                person, score, status = decide(everyone, f["px"], t_high=t_high)
+                if status == "high" and person in hidden:
+                    claims.append((r, person, score))
             res.append(r)
         # a person appears once per photo: keep the strongest claim, demote the rest to candidates
         seen = {}
@@ -489,6 +517,13 @@ def match():
                     seen[r["person"]] = r
                 else:
                     r.update(person=None, status="candidate")
+        # A hidden person takes only a face that nobody else has, at "high", once per photo; never as a candidate.
+        best = {}
+        for r, person, score in claims:
+            if r["status"] != "high" and (person not in best or score > best[person][1]):
+                best[person] = (r, score)
+        for person, (r, score) in best.items():
+            r.update(person=person, score=score, status="high")
         out[row["photo"]] = res
 
     # cluster every face that has no name yet, so one answer can name a whole cluster
@@ -523,10 +558,10 @@ def raw_idx(raw, photo, i):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=["extract", "fixrefs", "match"])
+    ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=["extract", "refs", "fixrefs", "match"])
     ap.add_argument("--reembed", action="store_true", help="ignore legacy photo caches during extract")
     a = ap.parse_args()
     if a.cmd == "extract":
         extract(reembed=a.reembed)
     else:
-        {"fixrefs": fixrefs, "match": match}[a.cmd]()
+        {"refs": refs, "fixrefs": fixrefs, "match": match}[a.cmd]()
