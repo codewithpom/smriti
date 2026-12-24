@@ -80,4 +80,4 @@ A moment is a short word on the board (`moment()` in `fx.js`). Only one shows at
 ## Voice in the games
 
 - Voice is on the table and in the common room. The common room has a card, its controls and a small bar that stays on screen while you are in.
-- The voice has not yet been tried with real Cloudflare keys or real phones. The tests use a fake Cloudflare.
+- Voice was tried between two desktop browsers through the real Cloudflare service, but not yet on real phones. The automated tests use a fake Cloudflare.

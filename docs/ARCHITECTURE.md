@@ -93,7 +93,7 @@ The emulator is a Java program, which is the only reason a JDK appears in the se
 - Room sizes: a table holds 8 people and the common room holds 30. The common room joins muted, and a person with a chat mute cannot speak there.
 - Admins can remove someone from voice (they are told they were removed) or silence them (their track is dropped and they are told). An admin's chat mute with minutes above zero also silences. Admin status comes from the `ADMIN_EMAILS` Pages secret, the same list as the rest of the site. Others get `not_admin`.
 - Nothing about voice is written to storage, and audio is not recorded. Game results and move logs are kept for match history, as before.
-- Voice is not yet tried with real Cloudflare keys or real phones. The tests use a fake Cloudflare.
+- Voice was tried between two desktop browsers through the real Cloudflare service, but not yet on real phones. The automated tests use a fake Cloudflare.
 
 ### Worker secrets
 
