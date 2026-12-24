@@ -83,8 +83,8 @@ export function mount(root, ctx) {
     const words = state.q.trim();
     const mine = ++asked;
     if (!words || state.exact || found?.words === words) return;
-    // Misspelt words carry little meaning, so the corrected ones are asked about.
-    const map = await meaningScores(search(searchIndex(store), words).corrected || words);
+    // Misspelt and half-typed words carry little meaning, so the wording search worked out is asked about.
+    const map = await meaningScores(search(searchIndex(store), words).wording || words);
     if (!map || mine !== asked || words !== state.q.trim()) return; // a late answer
     found = { words, scores: map };
     // The order must not change under an open photo.

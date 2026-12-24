@@ -76,7 +76,7 @@ test('meaning scores add photos that words miss but never outrank exact matches'
   assert.ok(ids('festival of colours', { meaning }).includes('holi'));
   assert.ok(!ids('festival of colours', { meaning }).includes('stairs'));
   assert.equal(top('trophy', { meaning }), 'volley');
-  assert.equal(search(index, 'festival of colours', { meaning }).results[0].why[0].type, 'meaning');
+  assert.equal(search(index, 'spring celebration', { meaning }).results[0].why[0].type, 'meaning');
 });
 
 test('a person search is not padded with look-alike meanings', () => {
@@ -158,4 +158,22 @@ test('when no photo has every word, those with the telling ones are shown', () =
   ], { peopleById: new Map() });
   assert.deepEqual(search(some, 'police costume classroom').results.map((r) => r.photo.id), ['police']);
   assert.deepEqual(search(some, 'unicorn classroom').results, []);
+});
+
+test('monks are found although descriptions only say what they wear', () => {
+  const some = buildIndex([{ ...base, id: 'monk', alt: 'A man in orange robes gives a trophy' }, { ...base, id: 'fruit', alt: 'orange fruit on a table' }], { peopleById: new Map() });
+  for (const q of ['monk', 'monks', 'munks trophy', 'maharaj']) assert.deepEqual(search(some, q).results.map((r) => r.photo.id), ['monk'], q);
+});
+
+test('the wording asked about completes and corrects words but leaves known ones alone', () => {
+  const some = buildIndex([{ ...base, id: 'a', alt: 'boys in costumes on a red staircase' }], { peopleById: new Map() });
+  assert.equal(search(some, 'police costum').wording, 'police costumes');
+  assert.equal(search(some, 'red stairase').wording, 'red staircase');
+  assert.equal(search(some, 'boys').wording, 'boys');
+});
+
+test('a real word is not corrected into another that starts differently', () => {
+  const some = buildIndex([{ ...base, id: 'a', alt: 'a sunny day' }, { ...base, id: 'b', text: ['RAMA'] }], { peopleById: new Map() });
+  for (const q of ['funny', 'drama']) assert.deepEqual(search(some, q), { results: [], corrected: null, wording: q });
+  assert.deepEqual(search(some, 'usnny').results.map((r) => r.photo.id), ['a']);
 });

@@ -9,7 +9,7 @@ const MEANING_WEIGHT = 7.5; // how much that lead moves a photo among the word m
 const MEANING_BASE = 0.6; // stands in for the average when there are too few photos for one
 // Keeps a vague query from appending most of the archive.
 const MEANING_LIMIT = 60;
-const PART_SHARE = 0.5;
+const PART_SHARE = 1 / 3; // of the query's weight, where rare words weigh more
 // Keeps meaning-only scores below the weakest possible word match.
 const MEANING_SCALE = 0.5;
 
@@ -20,7 +20,7 @@ const MAX_QUERY = 200;
 const MAX_WORDS = 12;
 const MAX_TERM = 40;
 
-const FILLER = new Set(['a', 'an', 'and', 'at', 'from', 'in', 'of', 'on', 'the', 'with', 'image', 'images', 'photo', 'photos', 'pic', 'pics', 'picture', 'pictures']);
+const FILLER = new Set(['a', 'an', 'and', 'at', 'from', 'in', 'of', 'on', 'the', 'with', 'image', 'images', 'photo', 'photos', 'pic', 'pics', 'picture', 'pictures', 'foto', 'fotos']);
 const SHORT_NUMBER = /^\p{N}{1,2}$/u;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
@@ -33,7 +33,10 @@ const SPELLINGS = [
 const SYNONYMS = [
   ['durga', 'durgotsav'], ['holi', 'dol'], ['swamiji', 'swami', 'vivekananda'], ['football', 'soccer'],
   ['exam', 'examination', 'test'], ['canteen', 'dining'], ['prize', 'award'], ['tricolour', 'flag'],
+  ['bicycle', 'cycle', 'bike'],
 ];
+// Descriptions say what is seen; people type what it means.
+const SEEN_AS = [[/\b(?:orange|saffron|ochre) robes?\b/i, ['monk', 'maharaj', 'sannyasi']]];
 function lookup(groups) {
   const map = new Map();
   for (const group of groups) for (const word of group) map.set(word, group.filter((w) => w !== word));
@@ -152,6 +155,9 @@ export function buildIndex(photos, { peopleById = new Map() } = {}) {
     const date = dateEntry(photo.date);
     if (date) entries.push(date);
     add('caption', str(photo.alt));
+    for (const [pattern, meant] of SEEN_AS) {
+      if (pattern.test(str(photo.alt))) entries.push({ type: 'caption', text: photo.alt, tokens: meant });
+    }
     for (const t of [...list(photo.activity), ...list(photo.objects), ...list(photo.mood)]) add('tag', t);
     for (const t of list(photo.text)) add('text', t);
 
@@ -223,6 +229,9 @@ function expand(index, word) {
     for (const { word: term, sound: termSound } of index.vocab) {
       if (/\p{N}/u.test(term)) continue;
       let d = !asPrefix && sound.length >= 3 && sound === termSound ? 0.5 : distance(word, term, max, asPrefix);
+      if (d > max && stem !== word && !asPrefix) d = distance(stem, term, max); // "munks" for "monk"
+      // People drop or swap a first letter but rarely mistype it; "drama" and "rama" are simply two words.
+      if (d >= 1 && term[0] !== word[0] && term.slice(1) !== word && !(term[0] === word[1] && term[1] === word[0])) continue;
       if (d > max || d > best) continue;
       if (d < best) { best = d; hits = []; }
       hits.push(term);
@@ -284,8 +293,7 @@ function partResults(index, expanded) {
     if (value * rarity[i] > r.best) { r.best = value * rarity[i]; r.why = [{ type: entry.type, text: entry.text }]; }
     byDoc.set(doc, r);
   }));
-  return [...byDoc.values()].filter((r) => r.share >= PART_SHARE)
-    .sort((a, b) => b.share - a.share || b.score - a.score || a.doc - b.doc).slice(0, MEANING_LIMIT);
+  return byDoc;
 }
 
 // doc -> how far a photo's similarity is above the average for this query.
@@ -321,6 +329,16 @@ function wordResults(index, expanded) {
   return results;
 }
 
+// The commonest indexed word that starts with a word which is not itself in the archive.
+function completion(index, word, { found, typo }) {
+  if (typo || index.terms.has(word)) return word;
+  let best = word;
+  for (const other of found.keys()) {
+    if (other.startsWith(word) && (best === word || index.terms.get(other).docs.length > index.terms.get(best).docs.length)) best = other;
+  }
+  return best;
+}
+
 export function search(index, q, { meaning } = {}) {
   const { typed, used } = parseQuery(q);
   if (!used.length) {
@@ -333,34 +351,40 @@ export function search(index, q, { meaning } = {}) {
   const namesPerson = expanded.some((x) => [...x.found].some(([w, factor]) => factor >= FACTOR.plural && index.terms.get(w).person));
   const leads = meaning instanceof Map && !namesPerson ? meaningLeads(index, meaning) : null;
 
-  // With a person's name typed, showing other people's photos would be wrong rather than helpful.
-  const ranked = matched.length || namesPerson || used.length < 2 ? matched : partResults(index, expanded);
   if (leads) {
     // "score" is a sum over the words, so the lead is too. Without it, equal matches would only be sorted by date.
-    for (const r of ranked) r.rank = r.score + leads[r.doc] * MEANING_WEIGHT * used.length;
-    ranked.sort((a, b) => b.rank - a.rank);
+    for (const r of matched) r.rank = r.score + leads[r.doc] * MEANING_WEIGHT * used.length;
+    matched.sort((a, b) => b.rank - a.rank);
   }
-  const results = ranked.map(({ photo, score, why }) => ({ photo, score, why }));
-  if (leads) {
-    const seen = new Set(ranked.map((r) => r.doc));
-    const best = leads.reduce((a, b) => Math.max(a, b), 0);
-    const near = leads.map((lead, doc) => ({ lead, doc }))
-      .filter(({ lead, doc }) => !seen.has(doc) && lead >= MEANING_LEAD && lead >= best * MEANING_NEAR_BEST)
-      .sort((a, b) => b.lead - a.lead).slice(0, MEANING_LIMIT)
-      .map(({ lead, doc }) => {
-        const { photo } = index.docs[doc];
-        return { photo, score: lead * MEANING_SCALE, why: [{ type: 'meaning', text: str(photo.alt) || 'Similar meaning' }] };
-      });
-    // Photos with all the words come first. Ones with only some of them are guesses, so a close meaning goes before them.
-    if (matched.length) results.push(...near); else results.unshift(...near);
-  }
+  // Below the photos with every word: those with a close meaning and, when no photo has every word, those with the
+  // telling ones. With a person's name typed, showing other people's photos would be wrong rather than helpful.
+  const seen = new Set(matched.map((r) => r.doc));
+  const parts = matched.length || namesPerson || used.length < 2 ? new Map() : partResults(index, expanded);
+  const best = leads ? leads.reduce((a, b) => Math.max(a, b), 0) : 0;
+  const more = [];
+  index.docs.forEach(({ photo }, doc) => {
+    if (seen.has(doc)) return;
+    const part = parts.get(doc);
+    const lead = leads ? leads[doc] : 0;
+    const close = lead >= MEANING_LEAD && lead >= best * MEANING_NEAR_BEST;
+    // Sharing a word or two says little unless the meaning agrees at least a bit.
+    const partly = part?.share >= PART_SHARE && (!leads || lead >= MEANING_LEAD / 2);
+    if (!close && !partly) return;
+    const why = partly ? part.why : [{ type: 'meaning', text: str(photo.alt) || 'Similar meaning' }];
+    more.push({ photo, score: Math.max(lead, 0) * MEANING_SCALE, why, rank: (part?.share || 0) + lead * MEANING_WEIGHT, doc });
+  });
+  more.sort((a, b) => b.rank - a.rank || a.doc - b.doc);
+  const results = [...matched, ...more.slice(0, MEANING_LIMIT)].map(({ photo, score, why }) => ({ photo, score, why }));
 
   let corrected = null;
   if (matched.length && expanded.some((x) => x.typo)) {
     const fixes = new Map(used.map((word, i) => [word, expanded[i].typo || word]));
     corrected = typed.map((w) => fixes.get(w) || w).join(' ');
   }
-  return { results, corrected };
+  // The wording to ask search by meaning about: misspelt or half-typed words carry little meaning of their own.
+  const whole = new Map(used.map((word, i) => [word, completion(index, word, expanded[i])]));
+  const wording = corrected || typed.map((w) => whole.get(w) || w).join(' ');
+  return { results, corrected, wording };
 }
 
 // How well one typed word fits a name: 0 is no fit, below 2 is a guess.
