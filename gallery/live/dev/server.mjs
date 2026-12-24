@@ -16,7 +16,7 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
 };
 // Real photos and names may lie in gallery/img and gallery/data on this computer. They are never served here.
-const PUBLIC = /^\/(index\.html|js\/|css\/)/;
+const PUBLIC = /^\/(index\.html|manifest\.webmanifest|js\/|css\/|icons\/)/;
 
 const people = JSON.parse(await readFile(`${ROOT}demo/data/people.json`, 'utf8'));
 const students = (Array.isArray(people) ? people : people.people).filter((person) => /^S\d+$/.test(person.id));
