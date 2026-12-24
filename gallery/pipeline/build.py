@@ -82,7 +82,9 @@ def main():
         if e.get("ph"):
             photo["ph"] = e["ph"]
         ev = event_of.get(e["id"])
-        photo["date"] = real[e["id"]] or (ev or {}).get("date") or photo["date"]
+        photo["date"] = real[e["id"]] or (ev or {}).get("date")
+        if e["date"] and not photo["date"]:
+            photo["shared"] = e["date"]   # the day it was passed around, which says nothing about when it was taken
         if ev:
             photo["event"] = {"id": ev["id"], "name": ev["name"]}
         if e["id"] in found_at:

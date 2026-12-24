@@ -429,7 +429,8 @@ function show(id) {
   ui.pos.textContent = `${pos + 1} of ${order.length}`;
   const date = photoDate(p.date);
   ui.title.textContent = date;
-  ui.date.replaceChildren(p.date && date !== 'No date' ? el('a', { href: link({ date: [p.date] }), text: date }) : 'No date');
+  ui.date.replaceChildren(p.date && date !== 'No date' ? el('a', { href: link({ date: [p.date] }), text: date })
+    : p.shared ? `Date not known. Shared ${photoDate(p.shared)}.` : 'No date');
   ui.scene.replaceChildren(p.scene ? el('a', { href: link({ scene: [p.scene] }), text: label(p.scene) }) : '');
   ui.scene.hidden = !p.scene;
   ui.event.replaceChildren(...(p.event?.name ? ['Event: ', el('a', { href: link({ event: [p.event.id] }), text: p.event.name })] : []));

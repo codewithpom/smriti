@@ -28,6 +28,7 @@ MAX_HAMMING = 12
 MAX_DAYS = 3
 MAX_GROUP = 40
 SHARED_DAY = 50
+MIXED_DAY = (10, 5)  # this many photos from this many kinds of place were collected, not taken, on one day
 MAX_FAILURES = 5
 SIDE = 768
 
@@ -42,6 +43,8 @@ DATES = [  # India writes the day first
      lambda m: (m[3], MONTHS[m[2][:3].lower()], m[1])),
     (re.compile(r"\b" + MONTH + r" *(\d{1,2})(?:st|nd|rd|th)?[ ,]+(20\d\d)(?!\d)", re.I),
      lambda m: (m[3], MONTHS[m[1][:3].lower()], m[2])),
+    (re.compile(r"(?<![\d/.-])(\d{1,2})/(\d{1,2})/(20\d\d)(?=,? \d{1,2}:\d\d)"),   # a phone's stamp, month first;
+     lambda m: (m[3], m[1], m[2])),                                            # last, so only when the first way is no date
 ]
 
 # A plaque on a building carries the day it was opened, not the day of the photo.
@@ -89,7 +92,9 @@ def real_dates(photos, desc):
     printed = {pid: printed_date((desc.get(pid) or {}).get("text")) for pid in stored}
     wrong = Counter(day for pid, day in stored.items() if day and printed[pid] and _days(day, printed[pid]) > MAX_DAYS)
     size = Counter(stored.values())
-    shared = {day for day in size if day and (wrong[day] >= 2 or size[day] >= SHARED_DAY)}
+    scenes = {day: {p.get("scene") for p in photos if stored[p["id"]] == day} for day in size}
+    mixed = {day for day in size if size[day] >= MIXED_DAY[0] and len(scenes[day]) >= MIXED_DAY[1]}
+    shared = {day for day in size if day and (wrong[day] >= 2 or size[day] >= SHARED_DAY or day in mixed)}
     return {pid: printed[pid] or (day if day not in shared else None) for pid, day in stored.items()}
 
 

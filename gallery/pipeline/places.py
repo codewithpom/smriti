@@ -215,7 +215,7 @@ def save_result(store, id, result):
 
 
 def published(store):
-    return {pid: r["place"] for pid, r in _load_places(store)["photos"].items()
+    return {pid: r["place"] if r["confidence"] == "high" else r["place"] + " (likely)" for pid, r in _load_places(store)["photos"].items()
             if r.get("confidence") in PUBLISHABLE and r.get("place")}
 
 

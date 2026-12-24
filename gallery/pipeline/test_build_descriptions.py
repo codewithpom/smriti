@@ -53,6 +53,14 @@ class BuildDescriptionsTest(unittest.TestCase):
         got = self.build(catalog=[{**entry(p), "date": "2026-10-30"} for p in ("p1", "p2")], descriptions=s)
         self.assertEqual((got["p1"]["date"], got["p2"]["date"]), ("2025-09-05", "2026-10-30"))   # nothing better is known for p2
 
+    def test_a_day_of_sharing_is_shown_as_that_and_not_as_the_date(self):
+        s = {"version": 1, "photos": {}}
+        ids = ("p1", "p2", "p3")
+        descriptions.merge(s, {"p1": {**ROW, "text": ["5 Sept 2025"]}, "p2": {**ROW, "text": ["12 Dec 2024"]}, "p3": ROW}, "antigravity", "g")
+        got = self.build(catalog=[{**entry(p), "date": "2026-10-30"} for p in ids], descriptions=s)
+        self.assertEqual((got["p3"]["date"], got["p3"]["shared"]), (None, "2026-10-30"))
+        self.assertNotIn("shared", got["p1"])
+
     def test_an_open_model_row_never_empties_old_tags(self):
         s = {"version": 1, "photos": {}}
         descriptions.merge(s, {"p2": {"caption": "Boys on a stage"}}, "open", "m")
