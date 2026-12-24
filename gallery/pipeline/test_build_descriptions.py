@@ -47,6 +47,12 @@ class BuildDescriptionsTest(unittest.TestCase):
         self.assertNotIn("event", got["p2"])
         self.assertIsNone(got["p2"]["date"])
 
+    def test_a_date_printed_in_the_photo_replaces_the_day_it_was_shared(self):
+        s = {"version": 1, "photos": {}}
+        descriptions.merge(s, {"p1": {**ROW, "text": ["5 Sept 2025"]}, "p2": ROW}, "antigravity", "g")
+        got = self.build(catalog=[{**entry(p), "date": "2026-10-30"} for p in ("p1", "p2")], descriptions=s)
+        self.assertEqual((got["p1"]["date"], got["p2"]["date"]), ("2025-09-05", "2026-10-30"))   # nothing better is known for p2
+
     def test_an_open_model_row_never_empties_old_tags(self):
         s = {"version": 1, "photos": {}}
         descriptions.merge(s, {"p2": {"caption": "Boys on a stage"}}, "open", "m")

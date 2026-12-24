@@ -51,6 +51,18 @@ class EventsTest(unittest.TestCase):
         for bad in (["India - 000000"], ["MB 27 28 29"], ["31/02/2025"], []):
             self.assertIsNone(e.printed_date(bad))
 
+    def test_short_years_on_a_blackboard_are_read(self):
+        self.assertEqual(e.printed_date(["05.09.25"]), "2025-09-05")
+        for bad in (["4.42.37"], ["1.2.25.4"], ["7/8"], ["version 1.2.3"]):
+            self.assertIsNone(e.printed_date(bad))
+
+    def test_a_day_photos_were_shared_is_not_the_day_they_were_taken(self):
+        photos = [photo(f"p{i}", "2026-10-30") for i in range(4)] + [photo("ok", "2026-07-20")]
+        d = {"p0": desc(text=["05.09.25"]), "p1": desc(text=["12 Dec 2024"])}
+        self.assertEqual(e.real_dates(photos, d), {"p0": "2025-09-05", "p1": "2024-12-12", "p2": None, "p3": None, "ok": "2026-07-20"})
+        bulk = [photo(f"b{i}", "2026-11-02") for i in range(e.SHARED_DAY)]
+        self.assertEqual(set(e.real_dates(bulk, {}).values()), {None})
+
     def test_review_reply_cannot_add_or_lose_photos(self):
         ids = ["p1", "p2", "p3"]
         ok = json.dumps({"events": [{"name": "Sports Day", "photos": ["p1.jpg", "p2.jpg", "p9.jpg"], "sure": True}]})

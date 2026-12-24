@@ -13,6 +13,7 @@ from pathlib import Path
 import networkx as nx
 
 import descriptions
+import events
 import places
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -52,6 +53,7 @@ def main():
     photos = []
     published = [e for e in catalog if not e.get("pending") and not e.get("dup_of")]
     pending = [e for e in catalog if e.get("pending")]
+    real = events.real_dates(published, described)
     for e in published:
         t = tags.get(e["id"], {})
         fs = faces.get(e["id"], [])
@@ -68,9 +70,9 @@ def main():
         if e.get("ph"):
             photo["ph"] = e["ph"]
         ev = event_of.get(e["id"])
+        photo["date"] = real[e["id"]] or (ev or {}).get("date") or photo["date"]
         if ev:
             photo["event"] = {"id": ev["id"], "name": ev["name"]}
-            photo["date"] = photo["date"] or ev.get("date")
         if e["id"] in found_at:
             photo["place"] = found_at[e["id"]]
         photos.append(photo)
