@@ -68,6 +68,12 @@ class EventsTest(unittest.TestCase):
         bulk = [photo(f"b{i}", "2026-11-02") for i in range(e.SHARED_DAY)]
         self.assertEqual(set(e.real_dates(bulk, {}).values()), {None})
 
+    def test_a_day_with_photos_from_everywhere_was_a_day_of_sharing(self):
+        mixed = [{**photo(f"m{i}", "2026-10-31"), "scene": f"s{i % 5}"} for i in range(10)]
+        self.assertEqual(set(e.real_dates(mixed, {}).values()), {None})
+        for few in (mixed[:9], [{**p, "scene": "s1"} for p in mixed]):   # a small day, and one event with many photos
+            self.assertEqual(set(e.real_dates(few, {}).values()), {"2026-10-31"})
+
     def test_review_reply_cannot_add_or_lose_photos(self):
         ids = ["p1", "p2", "p3"]
         ok = json.dumps({"events": [{"name": "Sports Day", "photos": ["p1.jpg", "p2.jpg", "p9.jpg"], "sure": True}]})

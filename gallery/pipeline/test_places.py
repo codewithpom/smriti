@@ -11,6 +11,13 @@ def row(place="", setting="", caption="x", text=(), src="antigravity"):
 
 
 class PlacesTest(unittest.TestCase):
+    def test_a_likely_place_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "places.json"
+            for pid, sure in (("p1", "high"), ("p2", "medium"), ("p3", "low")):
+                places.save_result(store, pid, {"place": "Town", "confidence": sure})
+            self.assertEqual(places.published(store), {"p1": "Town", "p2": "Town (likely)"})
+
     def test_campus_places_map_to_the_sites_scene_names(self):
         for place, setting, want in (("dining hall", "indoor", "dining-hall"), ("school classroom", "indoor", "classroom"),
                                      ("auditorium stage", "indoor", "stage-auditorium-hall"), ("prayer hall", "indoor", "prayer-temple"),
