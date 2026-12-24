@@ -57,6 +57,10 @@ class EventsTest(unittest.TestCase):
         for bad in (["4.42.37"], ["1.2.25.4"], ["7/8"], ["version 1.2.3"]):
             self.assertIsNone(e.printed_date(bad))
 
+    def test_a_plaque_does_not_date_the_photo(self):
+        self.assertIsNone(e.printed_date(["ON THE AUSPICIOUS OCCASION OF A FESTIVAL - ON FRIDAY, 27 JUNE 2025"]))
+        self.assertIsNone(e.printed_date(["Inaugurated on 27.06.2025"]))
+
     def test_a_day_photos_were_shared_is_not_the_day_they_were_taken(self):
         photos = [photo(f"p{i}", "2026-10-30") for i in range(4)] + [photo("ok", "2026-07-20")]
         d = {"p0": desc(text=["05.09.25"]), "p1": desc(text=["12 Dec 2024"])}

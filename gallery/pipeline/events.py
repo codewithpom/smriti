@@ -44,6 +44,9 @@ DATES = [  # India writes the day first
      lambda m: (m[3], MONTHS[m[1][:3].lower()], m[2])),
 ]
 
+# A plaque on a building carries the day it was opened, not the day of the photo.
+PLAQUE = re.compile(r"\b(?:inaugurat|occasion of|foundation stone|established|estd)", re.I)
+
 # A line with one of these and no event word is a signboard or address, not an event.
 INSTITUTION = set("school vidyalaya vidyapith vidyamandir college institute institution mission ashram academy "
                   "university hostel road street district dist kolkata calcutta bengal india pin phone www".split())
@@ -68,6 +71,8 @@ def _iso(value):
 def printed_date(text_lines):
     """ISO date from a camera overlay, or None."""
     for line in text_lines or []:
+        if PLAQUE.search(str(line)):
+            continue
         for pattern, parts in DATES:
             for match in pattern.finditer(str(line)):
                 try:
