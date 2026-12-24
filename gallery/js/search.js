@@ -1,10 +1,15 @@
 // Search engine for the gallery box. Pure code: no DOM and no imports, so it also runs in Node.
 // Work is done once per distinct word at index time, so a keystroke stays fast on cheap phones.
 
-// Lowest cosine similarity at which "meaning" adds a photo the words missed. Raise it if unrelated photos show up.
-export const MEANING_THRESHOLD = 0.38;
+// Every photo of one school is somewhat like any query, so similarity counts from the archive's average for that query.
+// Measured on the real archive: searches for things it does not have peak near 0.10 above it, good ones reach 0.11-0.17.
+const MEANING_LEAD = 0.1;
+const MEANING_NEAR_BEST = 0.6; // and at least this share of the best photo's lead
+const MEANING_WEIGHT = 7.5; // how much that lead moves a photo among the word matches
+const MEANING_BASE = 0.6; // stands in for the average when there are too few photos for one
 // Keeps a vague query from appending most of the archive.
 const MEANING_LIMIT = 60;
+const PART_SHARE = 0.5;
 // Keeps meaning-only scores below the weakest possible word match.
 const MEANING_SCALE = 0.5;
 
@@ -266,6 +271,32 @@ function matchDocs(index, found, noDays) {
 
 const isAdjacent = (entries, first, second) => entries.some((e) => e.tokens.some((t, i) => i > 0 && second.has(t) && first.has(e.tokens[i - 1])));
 
+// Photos with most of the words, for when none has all of them. Rare words count for more.
+function partResults(index, expanded) {
+  const perWord = expanded.map((x) => matchDocs(index, x.found, true));
+  const rarity = perWord.map((m) => Math.log(1 + index.docs.length / (1 + m.size)));
+  const whole = rarity.reduce((a, b) => a + b, 0);
+  const byDoc = new Map();
+  perWord.forEach((m, i) => m.forEach(({ entry, value }, doc) => {
+    const r = byDoc.get(doc) || { photo: index.docs[doc].photo, share: 0, score: 0, best: 0, why: [], doc };
+    r.share += rarity[i] / whole;
+    r.score += value;
+    if (value * rarity[i] > r.best) { r.best = value * rarity[i]; r.why = [{ type: entry.type, text: entry.text }]; }
+    byDoc.set(doc, r);
+  }));
+  return [...byDoc.values()].filter((r) => r.share >= PART_SHARE)
+    .sort((a, b) => b.share - a.share || b.score - a.score || a.doc - b.doc).slice(0, MEANING_LIMIT);
+}
+
+// doc -> how far a photo's similarity is above the average for this query.
+function meaningLeads(index, meaning) {
+  let sum = 0;
+  let n = 0;
+  for (const value of meaning.values()) if (Number.isFinite(value)) { sum += value; n += 1; }
+  const average = n >= 20 ? sum / n : MEANING_BASE;
+  return index.docs.map(({ photo }) => (meaning.has(photo.id) ? meaning.get(photo.id) - average : 0));
+}
+
 function wordResults(index, expanded) {
   const dated = expanded.some((x) => [...x.found.keys()].some((w) => MONTHS.includes(w) || /^\d{4}$/.test(w)));
   const perWord = expanded.map((x) => matchDocs(index, x.found, !dated));
@@ -298,21 +329,30 @@ export function search(index, q, { meaning } = {}) {
   }
   const expanded = used.map((word) => expand(index, word));
   const matched = wordResults(index, expanded);
-  const results = matched.map(({ photo, score, why }) => ({ photo, score, why }));
-
   // Only a name typed in full counts; words that merely start or sound like a name are common.
   const namesPerson = expanded.some((x) => [...x.found].some(([w, factor]) => factor >= FACTOR.plural && index.terms.get(w).person));
-  if (meaning instanceof Map && !namesPerson) {
-    const seen = new Set(matched.map((r) => r.doc));
-    const near = [];
-    index.docs.forEach(({ photo }, doc) => {
-      const similarity = meaning.get(photo.id);
-      if (!seen.has(doc) && similarity >= MEANING_THRESHOLD) near.push({ photo, similarity });
-    });
-    near.sort((a, b) => b.similarity - a.similarity);
-    for (const { photo, similarity } of near.slice(0, MEANING_LIMIT)) {
-      results.push({ photo, score: similarity * MEANING_SCALE, why: [{ type: 'meaning', text: str(photo.alt) || 'Similar meaning' }] });
-    }
+  const leads = meaning instanceof Map && !namesPerson ? meaningLeads(index, meaning) : null;
+
+  // With a person's name typed, showing other people's photos would be wrong rather than helpful.
+  const ranked = matched.length || namesPerson || used.length < 2 ? matched : partResults(index, expanded);
+  if (leads) {
+    // "score" is a sum over the words, so the lead is too. Without it, equal matches would only be sorted by date.
+    for (const r of ranked) r.rank = r.score + leads[r.doc] * MEANING_WEIGHT * used.length;
+    ranked.sort((a, b) => b.rank - a.rank);
+  }
+  const results = ranked.map(({ photo, score, why }) => ({ photo, score, why }));
+  if (leads) {
+    const seen = new Set(ranked.map((r) => r.doc));
+    const best = leads.reduce((a, b) => Math.max(a, b), 0);
+    const near = leads.map((lead, doc) => ({ lead, doc }))
+      .filter(({ lead, doc }) => !seen.has(doc) && lead >= MEANING_LEAD && lead >= best * MEANING_NEAR_BEST)
+      .sort((a, b) => b.lead - a.lead).slice(0, MEANING_LIMIT)
+      .map(({ lead, doc }) => {
+        const { photo } = index.docs[doc];
+        return { photo, score: lead * MEANING_SCALE, why: [{ type: 'meaning', text: str(photo.alt) || 'Similar meaning' }] };
+      });
+    // Photos with all the words come first. Ones with only some of them are guesses, so a close meaning goes before them.
+    if (matched.length) results.push(...near); else results.unshift(...near);
   }
 
   let corrected = null;

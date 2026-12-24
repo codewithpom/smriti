@@ -136,3 +136,26 @@ test('a class number is not read as a day of the month', () => {
   assert.deepEqual(found('5 march'), ['banner', 'day5']);
   assert.deepEqual(found('classroom 2025 5'), ['banner', 'day5']);
 });
+
+test('meaning adds only photos that stand out from the archive', () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ ...base, id: `m${i}`, alt: 'boys in white shirts' }));
+  const all = buildIndex(many, { peopleById: new Map() });
+  const flat = new Map(many.map((p, i) => [p.id, 0.62 + (i % 9) / 100]));   // what an unrelated search looks like
+  assert.deepEqual(search(all, 'elephant', { meaning: flat }).results, []);
+  const peaked = new Map([...flat, ['m7', 0.82], ['m8', 0.79], ['m9', 0.7]]);
+  assert.deepEqual(search(all, 'swimming', { meaning: peaked }).results.map((r) => r.photo.id), ['m7', 'm8']);
+});
+
+test('among photos with the same words the closer meaning comes first', () => {
+  const two = buildIndex([{ ...base, id: 'far', alt: 'boys on a stage near trophies' }, { ...base, id: 'near', alt: 'boys on a stage near trophies' }], { peopleById: new Map() });
+  assert.deepEqual(search(two, 'stage trophies', { meaning: new Map([['far', 0.6], ['near', 0.75]]) }).results.map((r) => r.photo.id), ['near', 'far']);
+});
+
+test('when no photo has every word, those with the telling ones are shown', () => {
+  const some = buildIndex([
+    ...Array.from({ length: 30 }, (_, i) => ({ ...base, id: `c${i}`, alt: 'boys in a classroom' })),
+    { ...base, id: 'police', alt: 'three boys in police costumes' },
+  ], { peopleById: new Map() });
+  assert.deepEqual(search(some, 'police costume classroom').results.map((r) => r.photo.id), ['police']);
+  assert.deepEqual(search(some, 'unicorn classroom').results, []);
+});
