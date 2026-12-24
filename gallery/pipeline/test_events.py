@@ -57,6 +57,11 @@ class EventsTest(unittest.TestCase):
         for bad in (["4.42.37"], ["1.2.25.4"], ["7/8"], ["version 1.2.3"]):
             self.assertIsNone(e.printed_date(bad))
 
+    def test_a_phone_stamp_with_the_month_first_is_read(self):
+        self.assertEqual(e.printed_date(["12/19/2026, 19:47"]), "2026-12-19")
+        self.assertEqual(e.printed_date(["05/09/2025, 10:00"]), "2025-09-05")   # could be either: India writes the day first
+        self.assertIsNone(e.printed_date(["12/19/2026"]))
+
     def test_a_plaque_does_not_date_the_photo(self):
         self.assertIsNone(e.printed_date(["ON THE AUSPICIOUS OCCASION OF A FESTIVAL - ON FRIDAY, 27 JUNE 2025"]))
         self.assertIsNone(e.printed_date(["Inaugurated on 27.06.2025"]))
