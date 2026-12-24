@@ -70,6 +70,8 @@ function build() {
   ui.downloadStatus = el('p', { class: 'muted small', role: 'status' });
   ui.origin = el('div', { class: 'lb-origin' }, ui.by, ui.download, ui.downloadStatus);
   ui.scene = el('p');
+  ui.event = el('p');
+  ui.place = el('p');
   ui.alt = el('p', { class: 'lb-description' });
   ui.people = el('ul', { class: 'plain lb-people' });
   ui.unknown = el('p', { class: 'lb-unknown' });
@@ -88,7 +90,7 @@ function build() {
   ui.panel = el('aside', { class: 'lb-panel', id: 'lb-info', 'aria-label': 'Photo information', 'aria-hidden': 'true', inert: true },
     el('div', { class: 'lb-head' }, el('h2', { text: 'Info' }),
       control('Close photo information', ICON.close, () => toggleInfo(false))),
-    ui.date, ui.origin, ui.scene, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
+    ui.date, ui.origin, ui.event, ui.scene, ui.place, ui.alt, ui.peopleWrap, ui.tagsWrap, fix);
   root = el('div', { class: 'lb gp-lightbox', role: 'dialog', 'aria-modal': 'true',
     'aria-label': 'Photo viewer', tabindex: '-1', onpointermove: activity, onpointerdown: activity,
     onfocusin: activity, onfocusout: activity }, ui.bar, ui.stage, ui.panel);
@@ -418,6 +420,10 @@ function show(id) {
   ui.date.replaceChildren(p.date && date !== 'No date' ? el('a', { href: link({ date: [p.date] }), text: date }) : 'No date');
   ui.scene.replaceChildren(p.scene ? el('a', { href: link({ scene: [p.scene] }), text: label(p.scene) }) : '');
   ui.scene.hidden = !p.scene;
+  ui.event.replaceChildren(...(p.event?.name ? ['Event: ', el('a', { href: link({ event: [p.event.id] }), text: p.event.name })] : []));
+  ui.event.hidden = !p.event?.name;
+  ui.place.textContent = typeof p.place === 'string' ? p.place : '';
+  ui.place.hidden = !ui.place.textContent;
   ui.originFor = null;
   ui.by.hidden = ui.download.hidden = true;
   ui.download.disabled = false;

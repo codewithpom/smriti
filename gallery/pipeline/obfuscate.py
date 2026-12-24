@@ -18,7 +18,7 @@ import shutil
 import sys
 from pathlib import Path
 
-DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending")
+DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending", "vectors")
 KEY_FILE = Path(__file__).resolve().parent / ".secrets" / "img-key.txt"
 
 

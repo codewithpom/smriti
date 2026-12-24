@@ -103,6 +103,8 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       IMG_KEY: ${{ secrets.IMG_KEY }}
+      # Set the DESCRIBE_PHOTOS variable to 'false' to scan without describing new photos.
+      DESCRIBE_PHOTOS: ${{ vars.DESCRIBE_PHOTOS || 'true' }}
       RKMV_SOURCE: ${{ github.workspace }}/sorted
       RKMV_PEOPLE: ${{ github.workspace }}/hello/data
       GITHUB_SERVER_URL: ${{ github.server_url }}
@@ -121,6 +123,10 @@ jobs:
       - name: Cache insightface models
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: ~/.insightface, key: "insightface-${{ hashFiles('gallery/pipeline/requirements-scan.txt') }}" }
+      - name: Cache the photo description model
+        if: ${{ env.DESCRIBE_PHOTOS == 'true' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: { path: ~/.cache/smriti-vlm, key: "smriti-vlm-${{ hashFiles('gallery/pipeline/describe_open.py') }}" }
       - name: Cache published images
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: ~/.cache/smriti-img, key: "smriti-img-${{ github.run_id }}", restore-keys: smriti-img- }

@@ -12,6 +12,9 @@ from pathlib import Path
 
 import networkx as nx
 
+import descriptions
+import places
+
 DATA = Path(__file__).resolve().parent.parent / "data"
 SCENES = ["campus-courtyard-exterior", "classroom", "corridor-stairs", "dining-hall", "exhibition-fair", "garden-fields",
           "hostel", "indoor-other", "library", "office-storeroom", "outdoor-other", "outing-trip", "playground-sports",
@@ -39,6 +42,11 @@ def main():
     for p in sorted(DATA.glob("tags_shard_*.json")):
         tags.update(json.loads(p.read_text(encoding="utf-8")))
     scene_fix = corr.get("scenes", {})
+    described = descriptions.load(DATA / "descriptions.json")["photos"]
+    # Unsure events stay off the site until someone confirms them.
+    event_of = {pid: ev for ev in load("events.json", {}).get("events", []) if ev.get("sure") and ev.get("name") for pid in ev["photos"]}
+
+    found_at = places.published(DATA / "places.json")
 
     # ---- photos
     photos = []
@@ -53,14 +61,23 @@ def main():
             "scene_confirmed": e["id"] in scene_fix, "date": e["date"], "w": e["width"], "h": e["height"],
             "color": e.get("color", "#888888"), "thumb": f"img/thumb/{e['id']}.webp", "web": f"img/web/{e['id']}.webp",
             "tw": e.get("thumb_w"), "th": e.get("thumb_h"),
-            "activity": lst(t.get("activity")), "objects": lst(t.get("objects")), "mood": lst(t.get("mood")),
-            "crowd": t.get("people"), "text": lst(t.get("text")), "alt": t.get("alt", ""),
+            "mood": lst(t.get("mood")), "crowd": t.get("people"), **descriptions.fields_for(described.get(e["id"]), t),
             "faces": [{k: f[k] for k in ("i", "bbox", "person", "status", "score")} for f in fs],
             "people": named, "n_faces": len(fs),
         }
         if e.get("ph"):
             photo["ph"] = e["ph"]
+        ev = event_of.get(e["id"])
+        if ev:
+            photo["event"] = {"id": ev["id"], "name": ev["name"]}
+            photo["date"] = photo["date"] or ev.get("date")
+        if e["id"] in found_at:
+            photo["place"] = found_at[e["id"]]
         photos.append(photo)
+    # A description replaces a label that was only a default; where it disagrees with a real one, people decide.
+    scene_hint = places.suggest_scenes(photos, described)
+    for photo in photos:
+        photo["scene"] = scene_hint["fill"].get(photo["id"], photo["scene"])
     by_id = {p["id"]: p for p in photos}
 
     # ---- graph: a pair's weight is the sum over shared photos of 1/(faces-1), so a 3-person candid beats a 60-person assembly
@@ -150,8 +167,12 @@ def main():
             reason, prio = "vague", 0.6
         elif t and t.get("confidence", 1) < 0.7:
             reason, prio = "low", 0.5
+        if p["id"] in scene_hint["ask"]:
+            reason, prio = "disagree", 0.9
+        elif p["scene"] != p["folder_scene"]:
+            reason, prio = "low", 0.5
         if reason:
-            opts = [p["folder_scene"]] + [s for s in (t.get("scene") if t else None, t.get("alt_scene") if t else None) if s and s != p["folder_scene"]]
+            opts = [p["folder_scene"]] + [s for s in (scene_hint["ask"].get(p["id"]), p["scene"], t.get("scene") if t else None, t.get("alt_scene") if t else None) if s and s != p["folder_scene"]]
             questions.append({"id": f"s{p['id']}", "type": "scene", "priority": prio, "photo": p["id"], "reason": reason,
                               "options": list(dict.fromkeys(opts))[:3], "all": SCENES})
     questions = [q for q in questions if q["id"] not in set(corr.get("skipped", []))]

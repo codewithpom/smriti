@@ -19,9 +19,11 @@ import assets
 import build
 import catalog as catalog_mod
 import dedupe
+import describe_open
 import faces
 import obfuscate
 import people_store
+import vectors
 from remote import SITE_JSON, STATE_ALLOWLIST, QuotaDeferred, migrate, open_remote, supports_originals, usage
 
 PIPE = Path(__file__).resolve().parent
@@ -36,6 +38,11 @@ FB_ARCHIVE_KEY = "state/fb_archive.sqlite3"
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+# The open model takes one to three minutes a photo; anything over the limit waits for the next Antigravity run.
+DESCRIBE_LIMIT = 40
+DESCRIBE_SECONDS = 1800
 
 
 def _safe_print(text):
@@ -444,6 +451,7 @@ def pages_config(env, web_files=""):
         lines.append(f'FIREBASE_STORAGE_BUCKET = "{values["FIREBASE_STORAGE_BUCKET"]}"')
     if web_files:
         lines.append(f'WEB_FILES = "{web_files}"')
+    lines.extend(["", "[ai]", 'binding = "AI"'])   # search by meaning (functions/api/meaning.js)
     if values["LIVE_WORKER"]:
         # Chat and games live in a separate Worker; Pages only binds its Durable Objects.
         for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table")):
@@ -621,9 +629,17 @@ def scan(args, remote=None):
         catalog, changed, deleted_images, deleted_reviews = _apply_reviews(remote, catalog, statuses, fx_cache)
         counts["published"] = sum(1 for rows in statuses.values() for row in rows if row.get("state") == "live")
         path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+        if process_entries and os.environ.get("DESCRIBE_PHOTOS", "").lower() == "true":
+            stage = "describe"
+            kept = {entry["id"] for entry in catalog}
+            got = describe_open.run([(e["id"], SRC / e["file"]) for e in process_entries if e["id"] in kept],
+                                    DATA / "descriptions.json", describe_open.start, limit=DESCRIBE_LIMIT, seconds=DESCRIBE_SECONDS)
+            _safe_print(f"descriptions: done={got['done']} failed={got['failed']} left={got['left']}")
         stage = "build"
         _status(remote, "running", stage, 8, steps, started, counts)
         _pipeline_output(verbose, build.main)
+        if os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
+            vectors.update(json.loads((DATA / "photos.json").read_text(encoding="utf-8")), DATA / "vectors.json", vectors.cloudflare_embed)
         img_written = False
         site_data = DATA   # data JSON to upload; replaced by the renamed copy when IMG_KEY is set
         key = os.environ.get("IMG_KEY")

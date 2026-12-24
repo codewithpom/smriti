@@ -172,6 +172,39 @@ class ScanTest(unittest.TestCase):
         self.assertIsNone(self.local.get(f"review/{entry['id']}.json"))
         self.assertIn("live", {x["state"] for x in self.local.get_json("status/uploads/user-a.json")["items"]})
 
+    def _scan(self, **env):
+        with patch.dict(os.environ, env), patch.object(ci_scan, "open_remote", return_value=self.local):
+            return ci_scan.scan(type("Args", (), {"eval": False, "recluster": False, "reembed": False, "fetch_facebook": False})())
+
+    def test_new_uploads_are_described_only_when_switched_on(self):
+        seen = []
+
+        def fake(items, store_path, start, limit, seconds):
+            for pid, path in items:
+                self.assertTrue(Path(path).is_file())
+                seen.append(pid)
+            store = ci_scan.describe_open.descriptions.load(store_path)
+            ci_scan.describe_open.descriptions.merge(store, {pid: {"caption": "A test pattern"} for pid in seen}, "open", "m")
+            ci_scan.describe_open.descriptions.save(store_path, store)
+            return {"done": len(seen), "failed": 0, "left": 0, "unavailable": False}
+
+        with patch.object(ci_scan.describe_open, "run", side_effect=fake):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS="true"), 0)
+        pending = [e["id"] for e in self.local.get_json("state/catalog.json") if e.get("pending")]
+        self.assertEqual(seen, pending)   # new photos only, never the archive
+        self.assertEqual(list(self.local.get_json("state/descriptions.json")["photos"]), pending)
+
+    def test_scan_never_starts_the_model_when_switched_off(self):
+        with patch.object(ci_scan.describe_open, "run", side_effect=AssertionError("must stay off")):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS=""), 0)
+
+    def test_an_unavailable_model_does_not_stop_the_scan(self):
+        def broken():
+            raise OSError("download failed")
+        with patch.object(ci_scan.describe_open, "start", broken):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS="true"), 0)
+        self.assertEqual(self.local.get_json("status/scan.json")["state"], "done")
+
     def test_failure_leaves_pending_and_marks_failed(self):
         key = "pending/user-a/one.jpg"
         self.local.put(key, self.new.read_bytes())
