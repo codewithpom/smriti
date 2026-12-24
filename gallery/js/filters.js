@@ -1,14 +1,16 @@
 // Filter state <-> URL query (inside the hash) + predicate.
 import { label } from './util.js';
 
-export const KEYS = ['scene', 'person', 'tag', 'date'];
-export const empty = () => ({ q: '', scene: [], person: [], tag: [], date: [], all: false });
+// `exact` turns spelling correction off for the typed words.
+export const KEYS = ['scene', 'person', 'event', 'tag', 'date'];
+export const empty = () => ({ q: '', scene: [], person: [], event: [], tag: [], date: [], all: false, exact: false });
 
 export function fromQuery(sp) {
   const s = empty();
   s.q = sp.get('q') || '';
   for (const k of KEYS) s[k] = sp.getAll(k).filter(Boolean);
   s.all = sp.get('all') === '1';
+  s.exact = sp.get('exact') === '1';
   return s;
 }
 
@@ -17,6 +19,7 @@ export function toQuery(s) {
   if (s.q.trim()) sp.set('q', s.q.trim());
   for (const k of KEYS) for (const v of s[k]) sp.append(k, v);
   if (s.all && s.person.length > 1) sp.set('all', '1');
+  if (s.exact && s.q.trim()) sp.set('exact', '1');
   return sp.toString();
 }
 
@@ -30,7 +33,7 @@ function hay(p, store) {
   let h = hayCache.get(p.id);
   if (h == null) {
     const names = p.people.map((id) => store.peopleById.get(id)?.name || '');
-    h = [label(p.scene), ...p.activity, ...p.objects, ...p.mood, ...p.text, ...names]
+    h = [label(p.scene), ...p.activity, ...p.objects, ...p.mood, ...p.text, p.alt || '', ...names]
       .join(' ').replace(/-/g, ' ').toLowerCase();
     hayCache.set(p.id, h);
   }
@@ -38,11 +41,13 @@ function hay(p, store) {
 }
 
 // OR inside a group, AND across groups; person group is AND when s.all.
-export function makePredicate(s, store) {
-  const toks = s.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const sc = new Set(s.scene), tg = new Set(s.tag);
+// words: false applies the filters alone; the search engine (search.js) then matches the words.
+export function makePredicate(s, store, { words = true } = {}) {
+  const toks = words ? s.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const sc = new Set(s.scene), ev = new Set(s.event), tg = new Set(s.tag);
   return (p) => {
     if (sc.size && !sc.has(p.scene)) return false;
+    if (ev.size && !ev.has(p.event?.id)) return false;
     if (s.person.length) {
       const ok = s.all ? s.person.every((x) => p.people.includes(x)) : s.person.some((x) => p.people.includes(x));
       if (!ok) return false;

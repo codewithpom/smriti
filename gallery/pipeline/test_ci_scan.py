@@ -172,6 +172,64 @@ class ScanTest(unittest.TestCase):
         self.assertIsNone(self.local.get(f"review/{entry['id']}.json"))
         self.assertIn("live", {x["state"] for x in self.local.get_json("status/uploads/user-a.json")["items"]})
 
+    def _scan(self, **env):
+        with patch.dict(os.environ, env), patch.object(ci_scan, "open_remote", return_value=self.local):
+            return ci_scan.scan(type("Args", (), {"eval": False, "recluster": False, "reembed": False, "fetch_facebook": False})())
+
+    def test_new_uploads_are_described_only_when_switched_on(self):
+        seen = []
+
+        def fake(items, store_path, start, limit, seconds):
+            for pid, path in items:
+                self.assertTrue(Path(path).is_file())
+                seen.append(pid)
+            store = ci_scan.describe_open.descriptions.load(store_path)
+            ci_scan.describe_open.descriptions.merge(store, {pid: {"caption": "A test pattern"} for pid in seen}, "open", "m")
+            ci_scan.describe_open.descriptions.save(store_path, store)
+            return {"done": len(seen), "failed": 0, "left": 0, "unavailable": False}
+
+        with patch.object(ci_scan.describe_open, "run", side_effect=fake):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS="true"), 0)
+        pending = [e["id"] for e in self.local.get_json("state/catalog.json") if e.get("pending")]
+        self.assertEqual(seen, pending)   # new photos only, never the archive
+        self.assertEqual(list(self.local.get_json("state/descriptions.json")["photos"]), pending)
+
+    def test_changed_data_alone_still_asks_for_a_deploy(self):
+        self.assertEqual(self._scan(), 0)
+        output = Path(os.environ["GITHUB_OUTPUT"])
+        self.local.put("data/photos.json", b"[]")   # stale served data, no new images
+        self.local.put("pending/user-a/9-again.jpg", self.raw)
+        output.write_text("")
+        self.assertEqual(self._scan(), 0)
+        self.assertIn("publish=true", output.read_text())
+
+    def test_results_sent_from_a_pc_rebuild_the_site_without_new_uploads(self):
+        for key, _ in self.local.ls("pending/"):
+            self.local.delete([key])
+        row = {"src": "antigravity", "model": "m", "at": "", "caption": "Boys plant a tree", "activity": [], "objects": [], "text": []}
+        self.local.put_json("state/descriptions.json", {"version": 1, "photos": {"p00000000": row, "pdeadbeef": row}})
+        self.assertEqual(self._scan(), 0)
+        self.assertNotIn(b"plant a tree", self.local.get("data/photos.json"))   # nothing asked for it yet
+        self.local.put_json(ci_scan.REBUILD, {})
+        with patch.object(ci_scan.vectors, "update") as embed:
+            self.assertEqual(self._scan(CLOUDFLARE_API_TOKEN="t", CLOUDFLARE_ACCOUNT_ID="a"), 0)
+        self.assertIn(b"plant a tree", self.local.get("data/photos.json"))
+        self.assertIn("p00000000", [p["id"] for p in embed.call_args.args[0]])
+        self.assertIsNone(self.local.get(ci_scan.REBUILD))
+        # what was read from a photo that is gone is gone too
+        self.assertEqual(list(self.local.get_json("state/descriptions.json")["photos"]), ["p00000000"])
+
+    def test_scan_never_starts_the_model_when_switched_off(self):
+        with patch.object(ci_scan.describe_open, "run", side_effect=AssertionError("must stay off")):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS=""), 0)
+
+    def test_an_unavailable_model_does_not_stop_the_scan(self):
+        def broken():
+            raise OSError("download failed")
+        with patch.object(ci_scan.describe_open, "start", broken):
+            self.assertEqual(self._scan(DESCRIBE_PHOTOS="true"), 0)
+        self.assertEqual(self.local.get_json("status/scan.json")["state"], "done")
+
     def test_failure_leaves_pending_and_marks_failed(self):
         key = "pending/user-a/one.jpg"
         self.local.put(key, self.new.read_bytes())

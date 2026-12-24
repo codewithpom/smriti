@@ -18,7 +18,10 @@ import shutil
 import sys
 from pathlib import Path
 
-DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending")
+DATA_FILES = ("photos", "people", "graph", "questions", "clusters", "pending", "vectors")
+# Only paths the pipeline itself writes. Captions and printed text pass through here too, and a crafted
+# "img/../.secrets/key" in one of them must stay plain text, never become a file that gets published.
+IMAGE_PATH = re.compile(r"img/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:webp|jpe?g|png)")
 KEY_FILE = Path(__file__).resolve().parent / ".secrets" / "img-key.txt"
 
 
@@ -59,7 +62,7 @@ def build(src, out, key, require_files=True):
     mapping, missing = {}, set()
 
     def remap(value):
-        if not value.startswith("img/"):
+        if not IMAGE_PATH.fullmatch(value) or ".." in value:
             return value
         if value not in mapping:
             exists = (src / value).is_file()

@@ -20,6 +20,13 @@
 .gp-tile:is(:hover, :focus-visible) img { transform: scale(1.025); }
 .gp-grid .gp-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .gp-people-count { position: absolute; bottom: 8px; right: 8px; z-index: 1; padding: 3px 8px; border-radius: 999px; background: var(--surface); color: var(--text); font-size: var(--fs-small); }
+/* Why a search result is here. It sits over the photo so the justified rows are unchanged. */
+.gp-why {
+  position: absolute; left: 6px; bottom: 6px; z-index: 1; max-width: calc(100% - 12px); box-sizing: border-box; padding: 2px 8px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-radius: 999px; background: var(--surface); color: var(--text); font-size: var(--fs-small); line-height: 1.5;
+}
+.gp-people-count:has(~ .gp-why) { top: 6px; right: 6px; bottom: auto; }
 @media (pointer: coarse) {
   .gp-grid .gp-tile { min-width: var(--hit); min-height: var(--hit); }
 }

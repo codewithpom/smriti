@@ -288,6 +288,7 @@ async function route() {
     // Back from the lightbox to the same base view: nothing to remount.
     document.title = `${current.inst.title || key} - ${SITE}`;
     setNav(key);
+    current.inst.resume?.();
     return;
   }
   if (current && current.name === key && key === 'gallery' && current.inst.update) {
