@@ -28,6 +28,7 @@ Open plane: a 232px labelled sidebar on the ground (Gallery, People, Friends, Pl
 | Person | `#/person/<id>` | Their photos, closest friends, places they appear. |
 | Friends | `#/friends` | Force graph; node = person, edge = weighted closeness, colour = community. |
 | Places | `#/places` | The 17 scenes and a date timeline. |
+| School diary | `#/diary` | Dated events from the school's reports by year, with our photos where we have them. |
 | Review | `#/review` | One question at a time, keyboard answers, undo, progress. |
 
 ## Rules

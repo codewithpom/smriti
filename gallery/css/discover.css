@@ -16,3 +16,22 @@
 @keyframes dv-rise { from { opacity: 0; transform: translateY(16px); } }
 @keyframes dv-pop { from { opacity: 0; transform: scale(.94); } }
 @media (prefers-reduced-motion: reduce) { .dv-shelf, .dv-card, .dv-ask { animation: none; transition: none; } .dv-card:hover { transform: none; } }
+
+/* School diary, and its cards on Home */
+.diary-year { border-top: 1px solid var(--rule); }
+.diary-year > summary { display: flex; align-items: center; gap: 12px; min-height: 56px; cursor: pointer; }
+.diary-year > summary::after { content: '+'; margin-left: auto; padding: 0 12px; font-size: 22px; color: var(--muted); }
+.diary-year[open] > summary::after { content: '\2212'; }
+.diary-year > summary::-webkit-details-marker { display: none; }
+.diary { margin-top: 12px; }
+.diary-year > summary h2 { margin: 0; font-size: 20px; }
+.diary-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 20px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.diary-row h3 { margin: 0; font-size: 16px; }
+.diary-row p { margin: 4px 0 0; max-width: 68ch; }
+.diary-date { color: var(--muted); }
+.diary-photos { display: grid; gap: 4px; margin-top: 10px; }
+.diary-src { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); }
+.dv-diary { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px; margin: 0; }
+.dv-note { display: grid; align-content: start; gap: 4px; height: 100%; padding: 14px 16px; border-radius: 14px; background: var(--raised); color: inherit; text-decoration: none; }
+.dv-note b { font-weight: 600; }
+@media (max-width: 639px) { .diary-row { grid-template-columns: 1fr; } .diary-src { min-height: var(--hit); } }
