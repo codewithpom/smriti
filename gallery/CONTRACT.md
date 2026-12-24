@@ -24,6 +24,17 @@ Plan: kept outside the repo. Static site in `gallery/` (vanilla ES modules, no b
 - Local review only: `POST API + '/addstaff'`, JSON `{name}`, same response shape with `kind:"staff"`.
 - Local review only: `POST API + '/addperson'`, JSON `{reg_no,name?,batch?}`. Success `{ok:true,person:{id,name,batch,kind:"student",reg_no,photos:0,avatar:null}}`; HTTP 400 `{ok:false,error}` on failure. Crowd review writes `people_extra` instead; demo hides this control.
 
+## People hidden from members ("others")
+- Students of other batches, kept so their faces are recognised. `data/extra_others.json`: `[{reg_no, name?}]`, portraits in `data/extra_refs/<reg_no>.jpg`; both are private state. `pipeline/import_others.py <folder>` adds them.
+- `faces.load_people` gives them `hidden: true` and no batch; a number that is already a known student stays that student. They get no avatar image and no roster entry.
+- `faces.py match`: a hidden person takes only a face no visible person holds at "high", and only at "high" themselves. They never appear in `cands`, and never change a confirmed face or anyone else's match.
+- `build.py`: every member file leaves them out, and their faces are published as unnamed. `data/others.json` is `{people: [{id, name, reg_no, photos}], faces: {<photo>: [{i, person}]}}`.
+- `GET /api/data/others`: admin only, 404 for everyone else, never cached, not in `/api/versions`.
+- Answering a question with a hidden id, or adding a student with that number, makes them an ordinary student under the same id.
+
+## Questions held back
+- While any face-group (`cluster`) question is in the queue, `build.py` marks single-face questions `held: true`. They stay in `questions.json`, so earlier votes still settle; the site does not ask them.
+
 ## Firebase (Spark plan: Auth + Firestore only; NO Storage, NO Functions)
 Config: `js/firebase-config.js` exports `firebaseConfig` with placeholder values (`YOUR_API_KEY` etc.) and `ADMIN_EMAILS` is NOT in the browser; admins are defined in `firestore.rules` and Function env var `ADMIN_EMAILS`.
 Use the modular Firebase JS SDK from `https://www.gstatic.com/firebasejs/10.14.1/` (ESM URLs), pinned.

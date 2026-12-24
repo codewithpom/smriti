@@ -264,6 +264,7 @@ def _merge_corrections(remote):
             else:
                 current[field] = value
     if used:
+        people_store.reveal(DATA, current.get("faces", {}).values())
         path.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
     return used
 
@@ -503,6 +504,7 @@ def scan(args, remote=None):
     recorded, affected, statuses = [], set(), {}
     steps = 8
     stage = "pull"
+    rematch = getattr(args, "rematch", False)   # reference portraits were added: embed them and match every face again
     try:
         pending_snapshot = remote.ls("pending/")
         review_snapshot = remote.ls("review/")
@@ -510,7 +512,7 @@ def scan(args, remote=None):
         fb_photos, fb_changed = _fetch_facebook(remote, verbose) if args.fetch_facebook else ([], False)
         rebuild = remote.get(REBUILD) is not None   # descriptions, events or places were sent from a PC
         if (not pending_snapshot and not review_snapshot and not fb_photos and not rebuild and
-                not args.recluster and not args.reembed and not args.eval):
+                not args.recluster and not args.reembed and not args.eval and not rematch):
             if fb_changed:
                 remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
             _status(remote, "done", "done", steps, steps, started, counts)
@@ -634,7 +636,9 @@ def scan(args, remote=None):
         if ids or reembed:
             fx_cache.fetch()
             _pipeline_output(verbose, run_faces.extract, reembed=reembed)
-        if ids or args.recluster or reembed:
+        elif rematch:
+            _pipeline_output(verbose, run_faces.refs)   # extract does this itself
+        if ids or args.recluster or reembed or rematch:
             _pipeline_output(verbose, run_faces.match)
         faces_map = json.loads((DATA / "faces.json").read_text()) if (DATA / "faces.json").exists() else {}
         counts["faces"] = sum(len(faces_map.get(pid, [])) for pid in ids)
@@ -679,12 +683,12 @@ def scan(args, remote=None):
         else:
             img_written = remote.push_dir(GALLERY / "img", "img/", only_changed=True) > 0
         data_changed = False
-        for name in (*SITE_JSON, "pending"):
+        for name in (*SITE_JSON, "pending", "others"):
             target = site_data / f"{name}.json"
             if target.exists():
                 payload = target.read_bytes()
                 # The site learns which data is current from its deploy, so new data needs a new deploy.
-                data_changed = data_changed or (name != "pending" and remote.get(f"data/{name}.json") != payload)
+                data_changed = data_changed or (name not in ("pending", "others") and remote.get(f"data/{name}.json") != payload)
                 remote.put(f"data/{name}.json", payload, "application/json")
         if site_data != DATA:
             shutil.rmtree(site_data.parent, ignore_errors=True)
@@ -735,6 +739,7 @@ def main(argv=None):
     parser.add_argument("--fetch-facebook", action="store_true")
     parser.add_argument("--recluster", action="store_true")
     parser.add_argument("--reembed", action="store_true")
+    parser.add_argument("--rematch", action="store_true")
     parser.add_argument("--eval", action="store_true")
     parser.add_argument("--migrate-from", choices=("kv", "r2", "firebase"))
     parser.add_argument("--verbose", action="store_true")

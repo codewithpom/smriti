@@ -72,7 +72,7 @@ def _canonical_avatars(backup_dir: Path, temp_root: Path) -> tuple[Path, list[Pa
     data.mkdir(parents=True)
     # load_people reads these private additions and aliases. Keep all output in
     # the disposable gallery tree; the recovered state directory stays intact.
-    for name in ("extra_staff.json", "extra_students.json", "extra_students_noreg.json", "manual_aliases.json"):
+    for name in ("extra_staff.json", "extra_students.json", "extra_students_noreg.json", "extra_others.json", "manual_aliases.json"):
         source = source_data / name
         if source.is_file():
             shutil.copy2(source, data / name)

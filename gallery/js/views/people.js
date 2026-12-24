@@ -28,10 +28,13 @@ export function mount(root, ctx) {
   const kinds = batches.length ? batches.map((batch) => [batch, batch]) : [['student', 'Students']];
   if (batches.length && store.people.some((p) => p.kind === 'student' && !p.batch)) kinds.push(['student', 'Students']);
   kinds.push(['staff', 'Staff']);
+  if (store.others.size) kinds.push(['others', 'Others']); // filled for admins only
   let kind = kinds[0][0], q = '';
   const matches = (p, k) => k === 'staff' ? p.kind === 'staff' : k === 'student' ? p.kind === 'student' && (!batches.length || !p.batch) : p.kind === 'student' && p.batch === k;
+  const group = (k) => k === 'others' ? [...store.others.values()] : store.people.filter((p) => matches(p, k));
+  const note = el('p', { class: 'muted small', text: 'Others are hidden from members. Only admins see them.' });
   const segBtns = kinds.map(([k, text]) => el('button', { type: 'button', 'aria-pressed': 'false', onclick: () => { kind = k; render(); } },
-    `${text} ${store.people.filter((p) => matches(p, k)).length}`));
+    `${text} ${group(k).length}`));
   const search = el('input', { type: 'search', class: 'input', placeholder: 'Search by name', 'aria-label': 'Search people' });
   const found = el('ul', { class: 'plain gp-people-grid', 'aria-label': 'People in photos' });
   found.addEventListener('keydown', (event) => {
@@ -51,7 +54,8 @@ export function mount(root, ctx) {
 
   function render() {
     segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(kinds[i][0] === kind)));
-    const list = store.people.filter((p) => matches(p, kind) && (p.name.toLowerCase().includes(q) || String(p.reg_no || '').includes(q))).sort((a, b) => a.name.localeCompare(b.name));
+    note.hidden = kind !== 'others';
+    const list = group(kind).filter((p) => (p.name.toLowerCase().includes(q) || String(p.reg_no || '').includes(q))).sort((a, b) => a.name.localeCompare(b.name));
     const yes = list.filter((p) => p.photos > 0), no = list.filter((p) => !(p.photos > 0));
     yes.sort((a, b) => b.photos - a.photos || a.name.localeCompare(b.name));
     found.replaceChildren(...yes.map(personCard));
@@ -78,7 +82,7 @@ export function mount(root, ctx) {
   root.append(
     el('div', { class: 'page-head' }, el('div', {}, el('h1', { text: 'People' }), el('p', { text: 'Everyone in the archive, with the number of photos they appear in.' }))),
     el('div', { class: 'people-tools' }, el('div', { class: 'seg', role: 'group', 'aria-label': 'Group' }, segBtns), search),
-    found, msg, none, ...unknown);
+    note, found, msg, none, ...unknown);
   render();
   for (const grid of grids) grid.relayout();
   // People added from Review arrive (and leave) while the page is open.
@@ -86,7 +90,7 @@ export function mount(root, ctx) {
   const off = onChange(() => {
     if (store.people === seen) return;
     seen = store.people;
-    segBtns.forEach((b, i) => { b.textContent = `${kinds[i][1]} ${store.people.filter((p) => matches(p, kinds[i][0])).length}`; });
+    segBtns.forEach((b, i) => { b.textContent = `${kinds[i][1]} ${group(kinds[i][0]).length}`; });
     render();
   });
   return { title: 'People', unmount: () => { off(); grids.forEach((grid) => grid.destroy()); } };

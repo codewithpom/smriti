@@ -1,4 +1,4 @@
-import { requireApproved, errorResponse } from '../../_shared/auth.js';
+import { requireApproved, requireAdmin, errorResponse } from '../../_shared/auth.js';
 import { dataVersions } from '../../_shared/datafiles.js';
 import { storage } from '../../_shared/store.js';
 
@@ -11,6 +11,13 @@ const copyKey = (name, version) => `https://copies.smriti.invalid/${name}/${vers
 
 export async function onRequestGet({ request, env, params, waitUntil }) {
   const name = params.name;
+  // People hidden from members. Anyone but an admin is told it does not exist, and no copy of it is ever kept.
+  if (name === 'others') {
+    if ((await requireAdmin(request, env)).response) return errorResponse(404, 'not_found');
+    const object = await storage(env).get('data/others.json');
+    if (!object) return errorResponse(404, 'not_found');
+    return new Response(object.body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, no-store' } });
+  }
   if (!ALLOWED.has(name)) return errorResponse(404, 'not_found');
   const auth = await requireApproved(request, env);
   if (auth.response) return auth.response;

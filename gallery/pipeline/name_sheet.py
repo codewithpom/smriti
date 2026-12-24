@@ -64,6 +64,7 @@ def coverage(sizes):
 def generate(data, out, top=80):
     data, out = Path(data), Path(out)
     faces, meta = load(data / "faces.json"), load(data / "people_meta.json")
+    meta = {pid: p for pid, p in meta.items() if not p.get("hidden")}   # naming someone would unhide them
     raw, photos = load(data / "faces_raw.json"), load(data / "photos.json")
     embeddings = np.load(data / "face_emb.npy", allow_pickle=False)
     refs, corrections = load(data / "ref_ids.json"), load(data / "corrections.json")

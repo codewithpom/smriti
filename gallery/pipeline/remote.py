@@ -628,7 +628,7 @@ def seed(remote, data, site=None, people=None, originals=None):
         if fx.is_dir():
             remote.pack_put("state/fx.tar.gz", fx)
             count += 1
-    for name in SITE_JSON:
+    for name in (*SITE_JSON, "others"):   # others.json is admin-only, so it has no version in SITE_JSON
         path = (site / "data" if site else data) / f"{name}.json"
         if path.is_file():
             remote.put(f"data/{name}.json", path.read_bytes(), "application/json")

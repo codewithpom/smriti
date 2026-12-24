@@ -55,11 +55,14 @@ def get_person(data_dir, reg_no):
     meta = load(data_dir / "people_meta.json", {})
     pid = "S" + reg_no
     entry = next((e for e in load(data_dir / "extra_students.json", []) if e["reg_no"] == reg_no), None)
-    if pid not in meta and entry is None:
+    seen = meta.get(pid, {})
+    if seen.get("hidden"):
+        seen = {}   # hidden from members: adding them makes an ordinary student of the same id
+    if not seen and entry is None:
         return None
     person = {"id": pid, "kind": "student", "name": "", "reg_no": reg_no,
               "batch": validate(reg_no)[2], "section": None}
-    person.update(meta.get(pid, {}))
+    person.update(seen)
     if entry is not None:
         for key in ("name", "batch", "section"):
             if key in entry:
@@ -100,14 +103,28 @@ def add_person(data_dir, reg_no, name="", batch=None):
             if entry is not None:
                 entry["name"] = name
                 changed = True
-        if changed or (entry is not None and person["id"] not in load(data_dir / "people_meta.json", {})):
+        listed = load(data_dir / "people_meta.json", {}).get(person["id"])
+        if changed or (entry is not None and (listed is None or listed.get("hidden"))):
             persist(data_dir, person, extra)
         return person
+    if not name:   # keep a name a hidden person already had
+        old = load(data_dir / "people_meta.json", {}).get("S" + reg_no, {}).get("name", "")
+        name = "" if unnamed(old) else old
     person = {"id": "S" + reg_no, "kind": "student", "name": name,
               "reg_no": reg_no, "batch": batch, "section": None}
     extra.append({"reg_no": reg_no, "name": name, "section": None, "roll_sl": None, "batch": batch})
     persist(data_dir, person, extra)
     return person
+
+
+def reveal(data_dir, pids):
+    """Someone answered with these ids: any hidden person among them becomes an ordinary student."""
+    data_dir = Path(data_dir)
+    meta = load(data_dir / "people_meta.json", {})
+    others = {"S" + r["reg_no"] for r in load(data_dir / "extra_others.json", [])}
+    for pid in sorted(set(pids)):
+        if meta.get(pid, {}).get("hidden") or (pid in others and pid not in meta):
+            add_person(data_dir, pid[1:])
 
 
 def update_person(data_dir, person, name, section=None, overwrite=False):

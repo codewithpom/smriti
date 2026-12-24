@@ -260,13 +260,20 @@ function photoDate(value) {
     + (hasTime ? ' at ' + date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 }
 
+// Admins also see the people hidden from members, whose faces the photo list leaves unnamed (store.readOthers).
+const who = (id) => ctx.store.peopleById.get(id) || ctx.store.others.get(id);
+function facesOf(p) {
+  const mine = ctx.store.hiddenFaces.get(p.id);
+  return mine ? p.faces.map((f) => (mine.has(f.i) ? { ...f, person: mine.get(f.i), status: 'high' } : f)) : p.faces;
+}
+
 function peopleInfo(p) {
   const entries = new Map();
   let unknown = 0;
-  for (const face of p.faces) {
+  for (const face of facesOf(p)) {
     const named = face.status === 'high' || face.status === 'confirmed';
     const maybe = face.status === 'candidate';
-    const person = (named || maybe) && ctx.store.peopleById.get(face.person);
+    const person = (named || maybe) && who(face.person);
     if (!person) { unknown++; continue; }
     const prior = entries.get(person.id);
     if (!prior || named) entries.set(person.id, { person, maybe: !named });
@@ -274,7 +281,7 @@ function peopleInfo(p) {
   const chips = [...entries.values()].map(({ person, maybe }) => {
     const image = avatar(person, 'avatar-sm');
     image.setAttribute('width', '32'); image.setAttribute('height', '32');
-    const name = person.name || (person.reg_no ? 'Reg ' + person.reg_no : person.id);
+    const name = personName(person);
     const here = faceFor(person.id);
     return el('li', { class: 'lb-person-row' },
       el('a', { class: 'lb-person', href: '#/person/' + encodeURIComponent(person.id) },
@@ -300,26 +307,28 @@ function fit() {
   applyView();
 }
 
-function personName(person) { return person.name || (person.reg_no ? 'Reg ' + person.reg_no : person.id); }
+function personName(person) {
+  return (person.name || (person.reg_no ? 'Reg ' + person.reg_no : person.id)) + (person.hidden ? ' (hidden from members)' : '');
+}
 
 // The face box for a person in the open photo (named faces first, then candidates), or null.
 function faceFor(personId) {
   if (!cur) return null;
-  const mine = cur.faces.filter((f) => f.bbox && f.person === personId && ['confirmed', 'high', 'candidate'].includes(f.status));
+  const mine = facesOf(cur).filter((f) => f.bbox && f.person === personId && ['confirmed', 'high', 'candidate'].includes(f.status));
   return mine.find((f) => f.status !== 'candidate') || mine[0] || null;
 }
 
 function facesLayer(p) {
   const layer = el('div', { class: 'faces', hidden: !showFaces });
-  for (const f of p.faces) {
+  for (const f of facesOf(p)) {
     if (!f.bbox) continue;
     const [x, y, w, h] = f.bbox;
     const named = f.status === 'confirmed' || f.status === 'high';
     if (!named && f.status !== 'candidate') continue;
     const style = { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' };
-    const person = named && f.person ? ctx.store.peopleById.get(f.person) : null;
+    const person = named && f.person ? who(f.person) : null;
     if (person) {
-      const label = el('span', { class: 'face-label' + (y + h > 0.88 ? ' above' : '') + (x + w > 0.7 ? ' right' : ''), text: person.name });
+      const label = el('span', { class: 'face-label' + (y + h > 0.88 ? ' above' : '') + (x + w > 0.7 ? ' right' : ''), text: personName(person) });
       const box = el('a', { class: 'face', href: '#/person/' + encodeURIComponent(person.id), style, 'data-pid': person.id }, label);
       // Touch: the first tap names the face, a second tap on the same face opens the person.
       box.addEventListener('click', (e) => {
@@ -338,7 +347,7 @@ function facesLayer(p) {
 // One face is "selected" at a time: it is highlighted, the rest dim, and its name shows in a pill that cannot collide with other labels.
 function selectFace(personId) {
   selFace = personId;
-  const person = personId && ctx.store.peopleById.get(personId);
+  const person = personId && who(personId);
   ui.faces.classList.toggle('has-sel', !!person);
   ui.faces.querySelectorAll('.face').forEach((n) => n.classList.toggle('is-sel', !!person && n.dataset.pid === personId));
   ui.pill.hidden = !person;
@@ -373,8 +382,8 @@ function runFind() {
   ui.findMsg.textContent = '';
   if (!q || !cur) return;
   const here = new Map();
-  for (const f of cur.faces) {
-    const person = f.bbox && f.person && ['confirmed', 'high', 'candidate'].includes(f.status) && ctx.store.peopleById.get(f.person);
+  for (const f of facesOf(cur)) {
+    const person = f.bbox && f.person && ['confirmed', 'high', 'candidate'].includes(f.status) && who(f.person);
     if (person) here.set(person.id, person);
   }
   const hit = (person) => personName(person).toLowerCase().includes(q) || String(person.reg_no || '').includes(q);
@@ -385,7 +394,7 @@ function runFind() {
     return el('li', {}, el('button', { type: 'button', class: 'btn lb-find-hit', onclick: () => locate(person.id) }, image, el('span', { text: personName(person) })));
   }));
   if (found.length) { ui.findMsg.textContent = ''; return; }
-  const elsewhere = ctx.store.people.find(hit);
+  const elsewhere = [...ctx.store.people, ...ctx.store.others.values()].find(hit);
   ui.findMsg.textContent = elsewhere
     ? `${personName(elsewhere)} is not recognised in this photo.`
     : 'No one by that name in this photo.';
