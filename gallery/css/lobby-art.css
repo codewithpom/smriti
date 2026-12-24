@@ -1,0 +1,154 @@
+/* Lobby game cards: only the chosen card's drawing moves. It plays once when chosen, then idles very gently.
+   Only transform and opacity animate. Parts are found by the attributes of the drawings in game-history.js
+   (rotate strings, direct children of the art), so the markup stays as it is. Reduced motion gets nothing. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .lb-deck .lb-game[aria-checked="true"] .gm-art {
+    overflow: visible;
+  }
+
+  /* hand cricket: the bat swings through the ball, which bounces off down the dashed line */
+  .lb-deck .lb-game[data-game="handcricket"][aria-checked="true"] .gm-art > g[transform] {
+    transform-box: view-box;
+    transform-origin: 60px 60px;
+    animation: lart-bat-swing 1.1s ease-in-out, lart-bat-idle 9s 1.1s infinite;
+  }
+  .lb-deck .lb-game[data-game="handcricket"][aria-checked="true"] .gm-art > circle {
+    animation: lart-ball-away 1.1s ease-out both;
+  }
+
+  /* chess: the knight gives a small hop */
+  .lb-deck .lb-game[data-game="chess"][aria-checked="true"] .gm-art > path {
+    animation: lart-knight-hop 0.9s ease-out, lart-knight-idle 9s 0.9s infinite;
+  }
+
+  /* ludo: the die tumbles, then the tokens hop */
+  .lb-deck .lb-game[data-game="ludo"][aria-checked="true"] .gm-art > g[transform="rotate(-12 46 52)"] {
+    transform-box: view-box;
+    transform-origin: 46px 52px;
+    animation: lart-die-tumble 1.1s ease-in-out, lart-die-idle 9s 1.1s infinite;
+  }
+  .lb-deck .lb-game[data-game="ludo"][aria-checked="true"] .gm-art > g:not([transform]) {
+    animation: lart-tokens-hop 0.9s ease-out 0.35s;
+  }
+
+  /* uno: the cards fan out from a closed hand, the red one tilts again now and then */
+  .lb-deck .lb-game[data-game="uno"][aria-checked="true"] .gm-art rect[transform="rotate(-22 38 63)"] {
+    transform-box: view-box;
+    transform-origin: 38px 63px;
+    animation: lart-uno-blue 0.9s ease-out;
+  }
+  .lb-deck .lb-game[data-game="uno"][aria-checked="true"] .gm-art rect[transform="rotate(20 82 63)"] {
+    transform-box: view-box;
+    transform-origin: 82px 63px;
+    animation: lart-uno-red 0.9s ease-out, lart-uno-idle 9s 0.9s infinite;
+  }
+
+  /* pen fight: the two pens bump each other, and the spark lights up where they meet */
+  .lb-deck .lb-game[data-game="penfight"][aria-checked="true"] .gm-art g[transform="rotate(32 60 60)"] {
+    transform-box: view-box;
+    transform-origin: 60px 60px;
+    animation: lart-pen-blue 1s ease-in-out, lart-pen-blue-idle 9s 1s infinite;
+  }
+  .lb-deck .lb-game[data-game="penfight"][aria-checked="true"] .gm-art g[transform="rotate(-32 60 60)"] {
+    transform-box: view-box;
+    transform-origin: 60px 60px;
+    animation: lart-pen-red 1s ease-in-out, lart-pen-red-idle 9s 1s infinite;
+  }
+  .lb-deck .lb-game[data-game="penfight"][aria-checked="true"] .gm-art > path {
+    animation: lart-spark 1s ease-out;
+  }
+}
+
+@keyframes lart-bat-swing {
+  0% { transform: rotate(12deg); }
+  45% { transform: rotate(38deg); }
+  65% { transform: rotate(31deg); }
+  100% { transform: rotate(38deg); }
+}
+
+@keyframes lart-bat-idle {
+  0%, 86%, 100% { transform: rotate(38deg); }
+  93% { transform: rotate(43deg); }
+}
+
+@keyframes lart-ball-away {
+  0%, 40% { transform: translate(0, 0); }
+  58% { transform: translate(10px, -10px); }
+  74% { transform: translate(15px, 3px); }
+  86% { transform: translate(18px, 2px); }
+  100% { transform: translate(19px, 6px); }
+}
+
+@keyframes lart-knight-hop {
+  0% { transform: translateY(0); }
+  30% { transform: translateY(-9px); }
+  55% { transform: translateY(0); }
+  68% { transform: translateY(-3px); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes lart-knight-idle {
+  0%, 88%, 100% { transform: translateY(0); }
+  94% { transform: translateY(-3px); }
+}
+
+@keyframes lart-die-tumble {
+  0% { transform: translateY(0) rotate(-12deg); }
+  45% { transform: translateY(-12px) rotate(150deg); }
+  80% { transform: translateY(0) rotate(330deg); }
+  100% { transform: translateY(0) rotate(348deg); }
+}
+
+@keyframes lart-die-idle {
+  0%, 86%, 100% { transform: rotate(-12deg); }
+  93% { transform: rotate(-6deg); }
+}
+
+@keyframes lart-tokens-hop {
+  0%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-7px); }
+  60% { transform: translateY(0); }
+  78% { transform: translateY(-2px); }
+}
+
+@keyframes lart-uno-blue {
+  0% { transform: rotate(-4deg); }
+  100% { transform: rotate(-22deg); }
+}
+
+@keyframes lart-uno-red {
+  0% { transform: rotate(4deg); }
+  100% { transform: rotate(20deg); }
+}
+
+@keyframes lart-uno-idle {
+  0%, 86%, 100% { transform: rotate(20deg); }
+  93% { transform: rotate(25deg); }
+}
+
+@keyframes lart-pen-blue {
+  0%, 100% { transform: translate(0, 0) rotate(32deg); }
+  40% { transform: translate(4px, -3px) rotate(36deg); }
+}
+
+@keyframes lart-pen-blue-idle {
+  0%, 86%, 100% { transform: translate(0, 0) rotate(32deg); }
+  93% { transform: translate(2px, -2px) rotate(34deg); }
+}
+
+@keyframes lart-pen-red {
+  0%, 100% { transform: translate(0, 0) rotate(-32deg); }
+  40% { transform: translate(-4px, 3px) rotate(-28deg); }
+}
+
+@keyframes lart-pen-red-idle {
+  0%, 86%, 100% { transform: translate(0, 0) rotate(-32deg); }
+  93% { transform: translate(-2px, 2px) rotate(-34deg); }
+}
+
+@keyframes lart-spark {
+  0% { opacity: 0.3; }
+  40% { opacity: 1; }
+  100% { opacity: 1; }
+}

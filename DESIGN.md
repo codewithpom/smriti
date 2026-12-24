@@ -72,6 +72,11 @@ A moment is a short word on the board (`moment()` in `fx.js`). Only one shows at
 
 - A finished match can be shared as a 1080x1350 PNG (`share-card.js`). It holds only text and drawn shapes. No site photos or avatars are loaded.
 
+## Lobby cards and captions
+
+- Only the chosen game card moves (`lobby-art.css`): once when it is chosen, then very gently. With reduced motion it stays still.
+- The result panel has one funny line (`captions.js`). It is picked from the table id, so it never changes on a redraw. After a resignation or a timeout it is always neutral.
+
 ## Voice in the games
 
 - Voice is on the table and in the common room. The common room has a card, its controls and a small bar that stays on screen while you are in.

@@ -54,7 +54,9 @@ export function face(player, size, extra = '') {
     el('span', { class: 'lb-face-name', text: name.split(/\s+/)[0] }));
 }
 
-const reasonText = (reason) => (reason ? String(reason).replace(/_/g, ' ') : '');
+// An ordinary win or draw is already told by the headline.
+const REASONS = { win: '', draw: '', resign: 'by resignation', timeout: 'time ran out', forfeit: 'by forfeit' };
+const reasonText = (reason) => (reason ? REASONS[reason] ?? String(reason).replace(/_/g, ' ') : '');
 const when = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const overs = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 const teamClass = (player) => (player?.team === 0 || player?.team === 1 ? `team-${player.team}` : '');
