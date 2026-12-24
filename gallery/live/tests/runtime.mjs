@@ -49,10 +49,10 @@ export function fakeCtx() {
 }
 
 // World: one Hub and any number of Tables wired together the way the bindings do it.
-export async function world() {
+export async function world(extra = {}) {
   const { Hub } = await import('../src/hub.js');
   const { Table } = await import('../src/table.js');
-  const env = {}, objects = new Map();
+  const env = { ...extra }, objects = new Map();
   const namespace = (Class, kind) => ({
     idFromName: (name) => name,
     get: (name) => ({ fetch: (url, init) => object(Class, kind, name).fetch(url instanceof Request ? url : new Request(url, init)) }),
@@ -93,6 +93,6 @@ export async function world() {
   }
   const post = async (target, path, body) => (await target.fetch(new Request(`https://live${path}`, { method: 'POST', body: JSON.stringify(body) }))).json();
   const drop = async (c) => { c.ws.close(1000, ''); await c.target.webSocketClose(c.ws, 1000, '', true); await settle(); };
-  return { env, hub, table, hibernate, join, post, drop, settle };
+  return { env, hub, table, hibernate, join, post, drop, settle, objects: () => [...objects.values()] };
 }
 export const A = { uid: 'ua', pid: 'S1001' }, B = { uid: 'ub', pid: 'S1002' }, C = { uid: 'uc', pid: 'S1003' }, G = { uid: 'ug', pid: '', label: 'guest' }, ADMIN = { uid: 'adm', pid: '', label: 'boss', admin: true };

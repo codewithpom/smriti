@@ -1,6 +1,7 @@
 // One game table: seats, moves, the turn timer and the result. Contract: ../CONTRACT.md
 import { GAMES } from './games/index.js';
 import { readMessage, send, identity, isUpgrade, upgradeResponse, autoPong } from './hub.js';
+import { createVoiceRoom } from './voice-room.js';
 
 const CLEANUP_MS = 10 * 60 * 1000;
 const MAX_MISSES = 3;
@@ -13,7 +14,6 @@ const REACT_MS = 2000;
 // Toss phases are decided for an absent seat and never count towards a forfeit.
 const TOSS_PHASES = new Set(['toss', 'choose']);
 const MAX_VOICE = 8;
-const MAX_SIGNAL = 32768; // SDP is large; everything else keeps the limit in readMessage
 
 const asPlayer = ({ uid, pid, label, team }) => ({ uid, pid, label, ...(team === undefined ? {} : { team }) });
 const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
@@ -25,22 +25,13 @@ function rng() {
 
 const turnMs = (engine, state) => engine.turnMsFor?.(state) ?? engine.turnMs;
 
-function readSignal(message) {
-  if (typeof message !== 'string' || message.length > MAX_SIGNAL) return null;
-  try {
-    const value = JSON.parse(message);
-    return value?.t === 'voice.signal' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 export class Table {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
     this.data = undefined;
     this.reacted = new Map(); // uid -> time of the last reaction; never stored
+    this.voiceRoom = createVoiceRoom({ env, max: MAX_VOICE, sockets: (closing) => this.sockets(closing), send });
     autoPong(ctx);
   }
 
@@ -89,8 +80,9 @@ export class Table {
 
   async init(body) {
     if (this.data) return reply({ ok: false, error: 'exists' }, 409);
-    const { id, game, seats, host } = body ?? {};
+    const { id, game, seats, host, start } = body ?? {};
     if (!Object.hasOwn(GAMES, game) || !Number.isInteger(seats) || !host?.uid) return reply({ ok: false, error: 'bad_message' }, 400);
+    if (start && !Array.isArray(body.players)) return reply({ ok: false, error: 'bad_message' }, 400);
     const team = GAMES[game].teams ? { team: 0 } : {};
     this.data = {
       v: DATA_VERSION,
@@ -99,9 +91,9 @@ export class Table {
       seats,
       private: Boolean(body.private),
       host: asPlayer({ ...host, team: undefined }),
-      players: [asPlayer({ ...host, ...team })],
+      players: start ? body.players.map(asPlayer) : [asPlayer({ ...host, ...team })],
       options: body.options ?? {},
-      invited: [],
+      invited: body.invited ?? [],
       status: 'waiting',
       state: null,
       deadline: null,
@@ -111,8 +103,12 @@ export class Table {
       events: [],
       result: null,
       cleanupAt: null,
+      rematch: [],
+      rematchId: null,
     };
-    await this.save();
+    // A rematch begins at once; begin() saves.
+    if (start) await this.begin();
+    else await this.save();
     return reply({ ok: true });
   }
 
@@ -160,8 +156,11 @@ export class Table {
       && data.players.length < data.seats;
     if (hostReturns) await this.seat(user);
     else this.broadcast();
-    const talking = this.voiceSockets();
-    if (talking.length) send(server, this.voiceMessage(talking));
+    const talking = this.voiceRoom.peers();
+    if (talking.length) send(server, { t: 'voice', peers: talking });
+    // Someone whose connection dropped around the vote is counted, or told where the others went.
+    if (data.rematchId && data.rematch.includes(this.seatOf(user.uid))) send(server, { t: 'rematch', id: data.rematchId });
+    else await this.offerRematch();
     return this.upgrade(client);
   }
 
@@ -216,6 +215,7 @@ export class Table {
       result: data.result,
       spectators: [...online].filter((uid) => this.seatOf(uid) === null).length,
       events: data.events,
+      rematch: data.rematch ?? [],
     };
   }
 
@@ -229,13 +229,13 @@ export class Table {
     const user = ws.deserializeAttachment();
     if (!user || user.refused) return;
     await this.load();
-    const input = readMessage(message) ?? readSignal(message);
+    const input = readMessage(message);
     if (!input || !this.data) {
       send(ws, { t: 'error', code: 'bad_message' });
       return;
     }
     try {
-      const code = input.t.startsWith('voice.') ? this.voice(ws, user, input) : await this.handle(user, input);
+      const code = await (this.voiceRoom.owns(input.t) ? this.voiceRoom.handle(ws, user, input) : this.handle(ws, user, input));
       if (code) send(ws, { t: 'error', code });
     } catch {
       send(ws, { t: 'error', code: 'bad_message' });
@@ -243,7 +243,7 @@ export class Table {
   }
 
   // Returns an error code, or nothing when the message was accepted.
-  handle(user, input) {
+  handle(ws, user, input) {
     switch (input.t) {
       case 'sit': return this.sit(user, input.team);
       case 'team': return this.team(user, input.team);
@@ -252,67 +252,9 @@ export class Table {
       case 'start': return this.start(user);
       case 'move': return this.move(user, input.move);
       case 'resign': return this.resign(user);
+      case 'rematch': return this.rematch(ws, user);
       default: return 'bad_message';
     }
-  }
-
-  // Voice membership is kept in the socket attachment only, so it survives hibernation.
-  voiceSockets(closing) {
-    return this.sockets(closing)
-      .filter(({ user }) => user.voice)
-      .sort((a, b) => a.user.voice.at - b.user.voice.at);
-  }
-
-  voiceMessage(talking) {
-    return { t: 'voice', peers: talking.map(({ user: { uid, pid, label, voice } }) => ({ uid, pid, label, muted: voice.muted })) };
-  }
-
-  broadcastVoice(closing) {
-    const value = this.voiceMessage(this.voiceSockets(closing));
-    for (const { ws } of this.sockets(closing)) send(ws, value);
-  }
-
-  // The Table only passes signalling; the audio goes from browser to browser.
-  voice(ws, user, input) {
-    switch (input.t) {
-      case 'voice.join': return this.voiceJoin(ws, user);
-      case 'voice.leave':
-        if (user.voice) {
-          ws.serializeAttachment({ ...user, voice: undefined });
-          this.broadcastVoice();
-        }
-        return undefined;
-      case 'voice.mute':
-        if (typeof input.muted !== 'boolean') return 'bad_message';
-        if (user.voice && user.voice.muted !== input.muted) {
-          ws.serializeAttachment({ ...user, voice: { ...user.voice, muted: input.muted } });
-          this.broadcastVoice();
-        }
-        return undefined;
-      case 'voice.signal': return this.voiceSignal(user, input);
-      default: return 'bad_message';
-    }
-  }
-
-  voiceJoin(ws, user) {
-    const others = this.voiceSockets().filter((other) => other.user.uid !== user.uid);
-    if (others.length >= MAX_VOICE) return 'voice_full';
-    const replaced = this.voiceSockets(ws).filter((other) => other.user.uid === user.uid);
-    for (const other of replaced) other.ws.serializeAttachment({ ...other.user, voice: undefined });
-    ws.serializeAttachment({ ...user, voice: user.voice ?? { muted: false, at: Date.now() } });
-    this.broadcastVoice();
-    // A list without its own uid tells a replaced tab to hang up and release the microphone.
-    for (const other of replaced) send(other.ws, this.voiceMessage(others));
-    return undefined;
-  }
-
-  voiceSignal(user, { to, data }) {
-    const key = data?.description ? 'description' : data?.candidate ? 'candidate' : null;
-    if (typeof to !== 'string' || !key || typeof data[key] !== 'object') return 'bad_message';
-    if (!user.voice || to === user.uid) return undefined;
-    const target = this.voiceSockets().find((other) => other.user.uid === to);
-    if (target) send(target.ws, { t: 'voice.signal', from: user.uid, data: { [key]: data[key] } });
-    return undefined;
   }
 
   async webSocketClose(ws) {
@@ -323,20 +265,28 @@ export class Table {
     }
     const user = ws.deserializeAttachment();
     if (!user || user.refused) return;
-    if (user.voice) this.broadcastVoice(ws);
+    const leaving = this.voiceRoom.left(ws);
     await this.load();
-    // A player who leaves mid-game keeps the seat until the timer runs out.
-    if (this.data) this.broadcast(ws);
+    if (this.data) {
+      // A player who leaves mid-game keeps the seat until the timer runs out.
+      this.broadcast(ws);
+      // A rematch no longer waits for someone who has left.
+      await this.offerRematch(ws);
+    }
+    await leaving;
   }
 
   async webSocketError(ws) {
     await this.webSocketClose(ws);
   }
 
+  hub() {
+    return this.env.HUB.get(this.env.HUB.idFromName('hub'));
+  }
+
   async notifyHub(path, body) {
     try {
-      const hub = this.env.HUB.get(this.env.HUB.idFromName('hub'));
-      await hub.fetch(`https://live${path}`, { method: 'POST', body: JSON.stringify(body) });
+      await this.hub().fetch(`https://live${path}`, { method: 'POST', body: JSON.stringify(body) });
     } catch {
       // The game goes on; the lobby drops stale tables by itself.
     }
@@ -505,7 +455,9 @@ export class Table {
     if (data.status !== 'playing') return 'illegal';
     const engine = GAMES[data.game];
     const previous = engine.turn(data.state);
-    if (!previous.includes(seat)) return 'not_your_turn';
+    // Some moves are also allowed out of turn (UNO's call and catch).
+    const anytime = !data.dropped.includes(seat) && Boolean(engine.anytime?.(data.state, seat, move));
+    if (!anytime && !previous.includes(seat)) return 'not_your_turn';
     let next;
     try {
       next = engine.move(data.state, seat, move, rng);
@@ -514,6 +466,12 @@ export class Table {
     }
     data.state = next.state;
     data.events = next.events ?? [];
+    // Such a move leaves the clock, the missed turns and the ranked move count alone.
+    if (anytime) {
+      await this.save();
+      this.broadcast();
+      return;
+    }
     if (!next.setup) data.moves += 1;
     data.misses[seat] = 0;
     await this.advance(previous);
@@ -527,6 +485,58 @@ export class Table {
     const previous = this.turn();
     this.forfeit(seat, 'resign');
     await this.advance(previous);
+  }
+
+  async rematch(ws, user) {
+    const data = this.data;
+    const seat = this.seatOf(user.uid);
+    if (seat === null || data.dropped.includes(seat)) return 'not_seated';
+    if (data.status !== 'finished') return 'illegal';
+    if (data.rematchId) {
+      send(ws, { t: 'rematch', id: data.rematchId });
+      return;
+    }
+    data.rematch ??= [];
+    if (!data.rematch.includes(seat)) {
+      data.rematch.push(seat);
+      await this.save();
+      this.broadcast();
+    }
+    await this.offerRematch();
+  }
+
+  // Makes the new table once everyone still here has voted. `closing` is a socket on its way out.
+  async offerRematch(closing) {
+    const data = this.data;
+    if (data?.status !== 'finished' || data.rematchId || this.rematching || !data.rematch?.length) return;
+    const online = new Set(this.sockets(closing).map(({ user }) => user.uid));
+    const waiting = data.players.some((player, seat) => !data.dropped.includes(seat) && online.has(player.uid) && !data.rematch.includes(seat));
+    const voters = data.players.filter((player, seat) => data.rematch.includes(seat) && online.has(player.uid));
+    const { teams, min } = GAMES[data.game];
+    if (waiting || voters.length < min || (teams && ![0, 1].every((team) => voters.some((player) => player.team === team)))) return;
+    const host = voters.find((player) => player.uid === data.host.uid) ?? voters[0];
+    const { game, options } = data;
+    // Everyone who played may watch the next one, also when the table is private.
+    const invited = [...new Set([...data.invited, ...data.players.map((player) => player.pid)])].filter(Boolean);
+    let id = null;
+    // Kept in memory only: a restart ends the call too, and the next vote tries again.
+    this.rematching = true;
+    try {
+      const response = await this.hub().fetch('https://live/rematch', {
+        method: 'POST',
+        body: JSON.stringify({ game, private: data.private, host, players: voters, options, invited }),
+      });
+      if (response.ok) ({ id } = await response.json());
+    } catch {
+      // The votes stay, so asking again tries again.
+    } finally {
+      this.rematching = false;
+    }
+    // The cleanup alarm may have deleted the table meanwhile.
+    if (!id || this.data !== data) return;
+    data.rematchId = id;
+    await this.save();
+    for (const { ws } of this.sockets(closing)) send(ws, { t: 'rematch', id });
   }
 
   async alarm() {

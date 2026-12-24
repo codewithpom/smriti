@@ -38,7 +38,7 @@ test('voice: join, mute, leave and close are told to every socket and nothing is
   assert.equal(w.table(id).ctxForTest.writes, writes);
 });
 
-test('voice: signals reach only the target voice socket, up to 32768 characters', async () => {
+test('voice: signals reach only the target voice socket, up to 65536 characters', async () => {
   const { at, a, b } = await table();
   const c = await at(C);
   await a.say(join);
@@ -52,7 +52,7 @@ test('voice: signals reach only the target voice socket, up to 32768 characters'
   await c.say(sdp('ua')); // the sender is not in voice
   assert.equal(a.ws.last('voice.signal'), undefined);
   assert.equal(c.ws.last('error'), undefined);
-  await a.say(sdp('ub', 33000));
+  await a.say(sdp('ub', 66000));
   assert.equal(a.ws.all('error').length, 1);
   await a.say({ t: 'sit', pad: 'x'.repeat(5000) }); // every other message keeps 4096
   assert.equal(a.ws.all('error').length, 2);

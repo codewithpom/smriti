@@ -1,8 +1,8 @@
-// Chess board: select a piece, then a marked square. Legal moves come from the server.
+// Chess board: drag a piece, or tap it and then a marked square. Legal moves come from the server.
 // `mount` is the live table; `replay` steps through a finished game from its SAN moves.
-import { el } from '../util.js';
+import { el, plural } from '../util.js';
 import { mountToss } from './toss.js';
-import { reduced, sound, confetti, stamp, avatar } from './fx.js';
+import { reduced, sound, buzz, moment, avatar, versus, podium } from './fx.js';
 
 const FILES = 'abcdefgh';
 const NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
@@ -11,6 +11,10 @@ const COLOUR = { w: 'white', b: 'black' };
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
 const SLIDE_MS = 260;
 const PLAY_STEP_MS = 900;
+// States closer together than this are a catch-up, not moves to watch.
+const QUICK_MS = 350;
+const FALL_MS = 700;
+const PARKED_MS = 5000;
 
 // ---- positions and SAN (the browser has no chess.js)
 
@@ -193,7 +197,7 @@ function createBoard(attrs, onPick) {
         class: 'cx-sq',
         'data-square': square,
         'data-tone': dark ? 'dark' : 'light',
-        onclick: onPick ? () => onPick(square) : null,
+        onclick: onPick ? (event) => onPick(square, event) : null,
       },
       el('span', { class: 'cx-slot', 'aria-hidden': 'true' }),
       i % 8 === 0 ? el('span', { class: 'cx-rank', 'aria-hidden': 'true', text: square[1] }) : null,
@@ -205,7 +209,7 @@ function createBoard(attrs, onPick) {
 
   function place(pieces) {
     for (const [square, cell] of cells) {
-      const slot = cell.firstChild;
+      const slot = cell.querySelector(':scope > .cx-slot:not(.cx-gone)');
       const piece = pieces.get(square) || '';
       if ((slot.dataset.piece || '') === piece) continue;
       slot.dataset.piece = piece;
@@ -215,7 +219,7 @@ function createBoard(attrs, onPick) {
 
   // The piece now on `to` glides in from `from`.
   function slide(from, to) {
-    const slot = cells.get(to)?.firstChild;
+    const slot = cells.get(to)?.querySelector(':scope > .cx-slot:not(.cx-gone)');
     if (!slot || reduced() || !slot.animate) return;
     const a = order.indexOf(from);
     const b = order.indexOf(to);
@@ -226,23 +230,24 @@ function createBoard(attrs, onPick) {
       { duration: SLIDE_MS, easing: 'cubic-bezier(.3, .7, .3, 1)' });
   }
 
-  function burst(square) {
+  // The captured piece shrinks away under the piece that took it.
+  function fade(square, piece) {
     const cell = cells.get(square);
-    if (!cell || reduced()) return;
-    const bits = el('span', { class: 'cx-burst', 'aria-hidden': 'true' },
-      Array.from({ length: 10 }, (_, i) => el('i', { style: { transform: `rotate(${i * 36}deg)` } }, el('b'))));
-    cell.append(bits);
-    setTimeout(() => bits.remove(), 700);
+    if (!cell || reduced() || !cell.animate) return;
+    const gone = el('span', { class: 'cx-slot cx-gone', 'aria-hidden': 'true' }, art(piece));
+    cell.prepend(gone);
+    gone.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.4)' }], { duration: SLIDE_MS + 120, fill: 'forwards' })
+      .onfinish = () => gone.remove();
   }
 
-  return { node, orient, place, slide, burst, cell: (square) => cells.get(square), cells: () => cells, order: () => order };
+  return { node, orient, place, slide, fade, cell: (square) => cells.get(square), cells: () => cells, order: () => order };
 }
 
-// Slides and bursts for a move that has just been placed on the board.
-function animateMove(board, move) {
-  board.slide(move.from, move.to);
+// The slide and fade for a move that has just been placed on the board.
+function animateMove(board, move, dragged = false) {
+  if (move.capturedAt) board.fade(move.capturedAt, move.captured);
+  if (!dragged) board.slide(move.from, move.to);
   if (move.rook) board.slide(move.rook.from, move.rook.to);
-  if (move.capturedAt) board.burst(move.capturedAt);
 }
 
 function moveList(onPick) {
@@ -291,30 +296,96 @@ function fillTray(tray, taken, lead) {
   tray.setAttribute('aria-label', taken.length ? `Captured: ${taken.map((p) => NAMES[p.toLowerCase()]).join(', ')}` : 'Nothing captured');
 }
 
+// ---- what the finished game was, worked out from its moves
+
+// Why a game with no winner ended. The server only says that it is a draw.
+function drawReason(list) {
+  const end = list.at(-1);
+  const others = [...end.pieces].filter(([, piece]) => piece.toLowerCase() !== 'k');
+  const minor = others.length === 1 && 'bn'.includes(others[0][1].toLowerCase());
+  const oneColourBishops = others.every(([square, piece]) => piece.toLowerCase() === 'b'
+    && (fileOf(square) + rankOf(square)) % 2 === (fileOf(others[0][0]) + rankOf(others[0][0])) % 2);
+  if (minor || oneColourBishops) return 'too few pieces to mate';
+  const key = ({ pieces, turn }) => `${turn} ${[...pieces].map((entry) => entry.join('')).sort().join()}`;
+  const last = key(end);
+  if (list.filter((position) => key(position) === last).length >= 3) return 'the same position three times';
+  const quiet = list.slice(-100).every(({ move }) => move && !move.captured && !/^[a-h]/.test(move.san));
+  return list.length > 100 && quiet ? 'the fifty move rule' : 'stalemate';
+}
+
+// At most two true and friendly things about the game.
+function facts(list, nameFor) {
+  const found = [];
+  const moves = list.slice(1).map((position) => position.move);
+  const promoted = moves.find((move) => move.promotion);
+  if (promoted) found.push(`${nameFor(promoted.colour)} turned a pawn into a ${NAMES[promoted.promotion]}.`);
+  const last = moves.at(-1);
+  if (last.san.endsWith('#')) {
+    found.push(`The ${NAMES[list.at(-1).pieces.get(last.to).toLowerCase()]} gave the checkmate.`);
+  }
+  const travelled = new Map(); // square -> moves made by the piece standing there
+  let busiest = { count: 2 };
+  for (const move of moves) {
+    const count = (travelled.get(move.from) || 0) + 1;
+    travelled.delete(move.from);
+    travelled.set(move.to, count);
+    if (move.rook) {
+      travelled.set(move.rook.to, (travelled.get(move.rook.from) || 0) + 1);
+      travelled.delete(move.rook.from);
+    }
+    if (count > busiest.count) {
+      const position = list[moves.indexOf(move) + 1];
+      busiest = { count, colour: move.colour, piece: position.pieces.get(move.to).toLowerCase() };
+    }
+  }
+  if (busiest.piece) found.push(`${nameFor(busiest.colour)}'s ${NAMES[busiest.piece]} was busiest, with ${busiest.count} moves.`);
+  const castled = moves.filter((move) => move.rook);
+  if (castled.length === 2) found.push('Both kings castled to safety.');
+  else if (castled.length) found.push(`${nameFor(castled[0].colour)} castled to keep the king safe.`);
+  const taken = moves.filter((move) => move.captured).length;
+  if (taken >= 6) found.push(`${taken} pieces were captured.`);
+  return found.slice(0, 2);
+}
+
+// "White knight from g1 to f3."
+function spokenMove(move, piece) {
+  const side = move.colour === 'w' ? 'White' : 'Black';
+  let text = `${side} ${NAMES[piece.toLowerCase()]} from ${move.from} to ${move.to}`;
+  if (move.rook) text = `${side} castles ${move.to[0] === 'g' ? 'short' : 'long'}`;
+  else if (move.promotion) text = `${side} pawn to ${move.to}, now a ${NAMES[move.promotion]}`;
+  if (move.captured) text += `, takes ${NAMES[move.captured.toLowerCase()]}`;
+  if (move.san.endsWith('#')) return `${text}. Checkmate.`;
+  return move.san.endsWith('+') ? `${text}. Check.` : `${text}.`;
+}
+
 // ---- live table
 
-const CAPTIONS = {
-  capture: ['Yoink!', 'Snack time', 'Mine now', 'Bonk!'],
-  queen: ['NOT THE QUEEN', 'Royal scandal'],
-  check: ['Uh oh, your majesty', 'Run, king, run', 'Knock knock'],
-  castle: ['Tactical hiding', 'Bunker mode'],
-  promotion: ['Glow up!', 'Promotion, no interview'],
-  mate: ['King left the chat', 'Checkmate, no refunds'],
-};
-
-export function mount(host, { send, nameOf }) {
+export function mount(host, { send, nameOf, ui }) {
   const toss = el('div', { class: 'cx-toss' });
-  const chip = el('p', { class: 'cx-chip', 'aria-hidden': 'true' });
-  const live = el('p', { class: 'cx-sr', role: 'status' });
+  const spoken = el('p', { class: 'cx-sr', role: 'status' });
   const board = createBoard({ role: 'group', 'aria-label': 'Chess board. Use the arrow keys to move between squares.' }, choose);
   const promo = el('div', { class: 'cx-promo', role: 'group', 'aria-label': 'Promote to', hidden: true });
-  const stage = el('div', { class: 'cx-stage' }, board.node, promo);
+  const stage = el('div', { class: 'cx-stage' }, board.node, promo, toss);
   const top = playerBar();
   const bottom = playerBar();
-  const history = moveList();
-  const root = el('div', { class: 'cx' }, toss, chip, top.node, stage, bottom.node, history.node, live);
+  const endTitle = el('strong', { class: 'cx-end-title' });
+  const endHow = el('span');
+  const endFacts = el('span', { class: 'cx-facts' });
+  const end = el('div', { class: 'cx-end', hidden: true }, endTitle, endHow, endFacts);
+  const root = el('div', { class: 'cx cx-live' }, end, top.node, el('div', { class: 'cx-fit' }, stage), bottom.node, spoken);
   host.append(root);
   const coin = mountToss(toss, { send, nameOf, choices: [{ id: 'white', label: 'White' }, { id: 'black', label: 'Black' }] });
+
+  // The sheet: the result, what has been taken, and every move.
+  const history = moveList();
+  const places = el('div');
+  const takenBy = { w: el('span', { class: 'cx-name' }), b: el('span', { class: 'cx-name' }) };
+  const trays = { w: el('span', { class: 'cx-tray', role: 'img' }), b: el('span', { class: 'cx-tray', role: 'img' }) };
+  const noMoves = el('p', { class: 'cx-none', text: 'No moves yet.' });
+  const sheet = el('div', { class: 'cx-sheet' }, places,
+    ['w', 'b'].map((colour) => el('div', { class: 'cx-taken' },
+      el('span', { class: 'cx-dot', 'data-colour': colour, role: 'img', 'aria-label': COLOUR[colour] }), takenBy[colour], trays[colour])),
+    noMoves, history.node);
 
   let msg = null;
   let selected = null;
@@ -322,13 +393,28 @@ export function mount(host, { send, nameOf }) {
   let pieces = new Map();
   let legal = [];
   let list = [startPosition()];
+  let press = null; // a pointer holding a piece: becomes a drag once it has moved
+  let parked = null; // a dropped piece waiting for the server: { ghost, from, to }
+  let swallowClick = false;
+  let lastMoveAt = 0;
+  const timers = new Set();
+
+  function later(ms, run) {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      run();
+    }, ms);
+    timers.add(timer);
+  }
 
   function playerBar() {
     const face = el('span', { class: 'cx-face' });
     const name = el('b', { class: 'cx-name' });
     const dot = el('span', { class: 'cx-dot', role: 'img' });
     const tray = el('span', { class: 'cx-tray', role: 'img' });
-    const node = el('div', { class: 'cx-player' }, face, el('span', { class: 'cx-who' }, el('span', { class: 'cx-title' }, dot, name), tray));
+    const tag = el('span', { class: 'cx-tag' });
+    const node = el('div', { class: 'cx-player' }, face,
+      el('span', { class: 'cx-who' }, el('span', { class: 'cx-title' }, dot, name), tray), tag);
     let shownFor = '';
     return {
       node,
@@ -337,17 +423,25 @@ export function mount(host, { send, nameOf }) {
         const key = player ? `${seat}:${player.uid}` : String(seat);
         if (key !== shownFor) {
           shownFor = key;
-          face.replaceChildren(...(player ? [avatar(player, 36)] : []));
+          face.replaceChildren(...(player ? [avatar(player, 32)] : []));
         }
+        const view = msg.view;
         name.textContent = seat === msg.you ? 'You' : nameOf(seat);
-        dot.hidden = msg.view.white == null;
+        dot.hidden = view.white == null;
         dot.dataset.colour = colour;
         dot.setAttribute('aria-label', `plays ${COLOUR[colour]}`);
         fillTray(tray, tally.taken[colour], tally.lead[colour]);
-        node.classList.toggle('is-turn', msg.status === 'playing' && !!msg.turn?.includes(seat));
+        const toMove = msg.status === 'playing' && view.phase === 'play' && !!msg.turn?.includes(seat);
+        node.classList.toggle('is-turn', toMove);
+        node.classList.toggle('is-check', toMove && view.check);
+        tag.hidden = !toMove;
+        if (view.check) tag.textContent = 'Check';
+        else tag.textContent = seat === msg.you ? 'Your move' : 'To move';
       },
     };
   }
+
+  // ---- moving
 
   function play(move) {
     selected = null;
@@ -361,37 +455,163 @@ export function mount(host, { send, nameOf }) {
     const square = focused;
     selected = null;
     promo.hidden = true;
+    unpark();
     draw();
     board.cell(square)?.focus();
   }
 
-  function choose(square) {
+  // Beside the pawn's column, on the side with more room, running down from the far rank.
+  function showPromotion(from, to, moves) {
+    const colour = colourOf(pieces.get(from));
+    const column = board.order().indexOf(to) % 8;
+    promo.style.left = column < 4 ? `${(column + 1) * 12.5}%` : 'auto';
+    promo.style.right = column < 4 ? 'auto' : `${(8 - column) * 12.5}%`;
+    promo.replaceChildren(
+      ...moves.map((m) => el('button', {
+        type: 'button',
+        class: 'cx-pick',
+        'aria-label': `Promote to ${NAMES[m.promotion]}`,
+        onclick: () => play({ from, to, promotion: m.promotion }),
+      }, art(colour === 'w' ? m.promotion.toUpperCase() : m.promotion))),
+      el('button', { type: 'button', class: 'cx-pick cx-cancel', 'aria-label': 'Cancel', onclick: cancelPromotion }, '\u00d7'));
+    promo.hidden = false;
+    draw();
+    promo.querySelector('button').focus();
+  }
+
+  function choose(square, event) {
+    // The click that a browser may send after a drag.
+    if (swallowClick && event?.detail) return;
     focused = square;
     promo.hidden = true;
     const moves = legal.filter((m) => m.from === selected && m.to === square);
     if (moves.length) {
-      if (!moves[0].promotion) {
-        play({ from: selected, to: square });
-        return;
-      }
-      const from = selected;
-      const colour = colourOf(pieces.get(from));
-      promo.replaceChildren(
-        ...moves.map((m) => el('button', {
-          type: 'button',
-          class: 'cx-pick',
-          'aria-label': `Promote to ${NAMES[m.promotion]}`,
-          onclick: () => play({ from, to: square, promotion: m.promotion }),
-        }, art(colour === 'w' ? m.promotion.toUpperCase() : m.promotion))),
-        el('button', { type: 'button', class: 'cx-pick cx-cancel', 'aria-label': 'Cancel', onclick: cancelPromotion }, '\u00d7'));
-      promo.hidden = false;
-      draw();
-      promo.querySelector('button').focus();
+      if (moves[0].promotion) showPromotion(selected, square, moves);
+      else play({ from: selected, to: square });
       return;
     }
+    unpark();
     selected = legal.some((m) => m.from === square) && square !== selected ? square : null;
     draw();
   }
+
+  // ---- dragging
+
+  function squareAt(x, y) {
+    const box = board.node.getBoundingClientRect();
+    const column = Math.floor((x - box.left) / (box.width / 8));
+    const row = Math.floor((y - box.top) / (box.height / 8));
+    return column < 0 || column > 7 || row < 0 || row > 7 ? null : board.order()[row * 8 + column];
+  }
+
+  // Where the ghost sits when its middle is at x, y on the screen.
+  function ghostAt(x, y) {
+    const box = stage.getBoundingClientRect();
+    return `translate(${x - box.left}px, ${y - box.top}px) translate(-50%, -50%)`;
+  }
+
+  function middleOf(square) {
+    const box = board.cell(square).getBoundingClientRect();
+    return ghostAt(box.left + box.width / 2, box.top + box.height / 2);
+  }
+
+  function mark(square) {
+    for (const [name, cell] of board.cells()) cell.classList.toggle('over', name === square);
+  }
+
+  function unpark() {
+    if (!parked) return;
+    parked.ghost.remove();
+    board.cell(parked.from)?.classList.remove('lifted');
+    board.cell(parked.to)?.classList.remove('landing');
+    parked = null;
+  }
+
+  function dropDrag() {
+    if (!press) return;
+    if (press.ghost) {
+      press.ghost.remove();
+      board.cell(press.from)?.classList.remove('lifted');
+      mark(null);
+    }
+    press = null;
+  }
+
+  function onPointerDown(event) {
+    swallowClick = false;
+    if (!event.isPrimary || event.button > 0) return;
+    dropDrag();
+    const square = event.target.closest('.cx-sq')?.dataset.square;
+    if (!square || parked || !legal.some((m) => m.from === square)) return;
+    press = { id: event.pointerId, from: square, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse', ghost: null };
+  }
+
+  // The point the dragged piece is over. Under a finger the piece is held above it, so it can be seen.
+  function held(event) {
+    const size = board.node.getBoundingClientRect().width / 8;
+    return { x: event.clientX, y: event.clientY - (press.touch ? size * 1.15 : 0), size };
+  }
+
+  function onPointerMove(event) {
+    if (!press || event.pointerId !== press.id) return;
+    const { x, y, size } = held(event);
+    if (!press.ghost) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < Math.max(8, size * 0.35)) return;
+      board.node.setPointerCapture(press.id);
+      selected = press.from;
+      focused = press.from;
+      promo.hidden = true;
+      draw();
+      press.ghost = el('span', { class: 'cx-ghost', 'aria-hidden': 'true' }, art(pieces.get(press.from)));
+      press.ghost.style.width = press.ghost.style.height = `${size * 1.45}px`;
+      stage.append(press.ghost);
+      board.cell(press.from).classList.add('lifted');
+      buzz('tap');
+    }
+    press.ghost.style.transform = ghostAt(x, y);
+    mark(squareAt(x, y));
+  }
+
+  function onPointerUp(event) {
+    if (!press || event.pointerId !== press.id) return;
+    if (!press.ghost) {
+      press = null;
+      return;
+    }
+    swallowClick = true;
+    const { x, y, size } = held(event);
+    const { from, ghost } = press;
+    const to = squareAt(x, y);
+    press = null;
+    mark(null);
+    ghost.style.width = ghost.style.height = `${size}px`;
+    if (to && legal.some((m) => m.from === from && m.to === to)) {
+      ghost.style.transform = middleOf(to);
+      ghost.classList.add('is-down');
+      parked = { ghost, from, to };
+      board.cell(to).classList.add('landing');
+      // A refused move sends no new board, so the piece goes home by itself.
+      later(PARKED_MS, () => {
+        if (parked?.ghost !== ghost || !promo.hidden) return;
+        unpark();
+        update(msg);
+      });
+      choose(to);
+      return;
+    }
+    const home = () => {
+      ghost.remove();
+      board.cell(from)?.classList.remove('lifted');
+    };
+    if (reduced() || !ghost.animate) {
+      home();
+      return;
+    }
+    ghost.animate([{ transform: ghostAt(x, y) }, { transform: middleOf(from) }], { duration: 180, easing: 'ease-out', fill: 'forwards' })
+      .onfinish = home;
+  }
+
+  // ---- drawing
 
   function label(square, piece, target, inCheck) {
     const parts = [square];
@@ -406,21 +626,20 @@ export function mount(host, { send, nameOf }) {
 
   function draw() {
     const view = msg.view;
-    const turnColour = view.fen.split(' ')[1];
+    const king = view.fen.split(' ')[1] === 'w' ? 'K' : 'k';
+    const mate = view.check && !!view.history?.at(-1)?.endsWith('#');
     const targets = new Set(legal.filter((m) => m.from === selected).map((m) => m.to));
     board.place(pieces);
-    const over = msg.status === 'finished' && !msg.result?.draw ? msg.result?.winners?.[0] : null;
-    const loser = over == null || view.white == null || !view.check ? null : turnColour === 'w' ? 'K' : 'k';
     for (const [square, cell] of board.cells()) {
       const piece = pieces.get(square);
-      const inCheck = view.check && piece === (turnColour === 'w' ? 'K' : 'k');
+      const inCheck = view.check && piece === king;
       cell.classList.toggle('last', !!view.last && (view.last.from === square || view.last.to === square));
       cell.classList.toggle('selected', square === selected);
       cell.classList.toggle('movable', legal.some((m) => m.from === square));
       cell.classList.toggle('target', targets.has(square));
       cell.classList.toggle('capture', targets.has(square) && !!piece);
       cell.classList.toggle('check', inCheck);
-      cell.classList.toggle('mated', !!loser && piece === loser);
+      cell.classList.toggle('mated', mate && piece === king);
       cell.tabIndex = square === focused ? 0 : -1;
       cell.setAttribute('aria-label', label(square, piece, targets.has(square), inCheck));
       if (square === selected) cell.setAttribute('aria-pressed', 'true');
@@ -428,66 +647,118 @@ export function mount(host, { send, nameOf }) {
     }
   }
 
-  function status() {
-    const view = msg.view;
-    if (msg.status === 'finished') {
-      if (msg.result?.draw) return ['Draw', 'gold'];
-      const winner = msg.result?.winners?.[0];
-      if (winner == null) return ['Game over', 'gold'];
-      return winner === msg.you ? ['You win!', 'good'] : [`${nameOf(winner)} wins`, msg.you == null ? 'gold' : 'bad'];
-    }
-    if (view.phase === 'toss' || view.phase === 'choose') return ['Toss time', 'gold'];
-    const mine = msg.you != null && msg.turn?.includes(msg.you);
-    if (view.check) return ['Check!', 'bad'];
-    if (mine) return ['Your move', 'good'];
-    return ['Thinking\u2026', 'wait'];
+  function seatOf(colour) {
+    const white = msg.view.white ?? 0;
+    return colour === 'w' ? white : 1 - white;
   }
 
-  const pick = (name) => CAPTIONS[name][list.length % CAPTIONS[name].length];
+  function resultText() {
+    const result = msg.result || {};
+    const winner = result.winners?.[0];
+    const parsed = list.length - 1 === (msg.view.history?.length || 0);
+    if (result.draw) return { title: 'Draw', how: parsed ? `By ${drawReason(list)}` : '' };
+    if (winner == null) return { title: 'Game over', how: '' };
+    const title = winner === msg.you ? 'You win' : `${nameOf(winner)} wins`;
+    let how = { resign: 'by resignation', timeout: 'on time', forfeit: 'by forfeit' }[result.reason] || '';
+    if (msg.view.history?.at(-1)?.endsWith('#')) how = 'by checkmate';
+    return { title, how: how && how[0].toUpperCase() + how.slice(1) };
+  }
 
-  // One caption, sound and animation for a move that has just arrived.
-  function celebrate(move) {
-    animateMove(board, move);
-    const check = msg.view.check;
-    sound(move.captured ? 'capture' : 'move');
-    if (check) {
-      sound('hit');
-      if (!reduced()) {
-        stage.classList.remove('shake');
-        void stage.offsetWidth;
-        stage.classList.add('shake');
-      }
+  function drawEnd() {
+    const over = msg.status === 'finished';
+    end.hidden = !over;
+    root.classList.toggle('is-over', over);
+    if (!over) {
+      places.replaceChildren();
+      return;
     }
-    if (msg.status === 'finished') return;
-    if (check) stamp(stage, pick('check'), 'bad');
-    else if (move.promotion) stamp(stage, pick('promotion'), 'gold');
-    else if (move.captured?.toLowerCase() === 'q') stamp(stage, pick('queen'), 'bad');
-    else if (move.captured) stamp(stage, pick('capture'), 'good');
-    else if (move.rook) stamp(stage, pick('castle'), 'gold');
+    const moves = msg.view.history || [];
+    const { title, how } = resultText();
+    const turn = Math.ceil(moves.length / 2);
+    endTitle.textContent = title;
+    endHow.textContent = [how, turn ? `on move ${turn}` : ''].filter(Boolean).join(' ') || 'No moves were played.';
+    const known = msg.view.white != null && moves.length && list.length - 1 === moves.length;
+    endFacts.textContent = known ? facts(list, (colour) => nameOf(seatOf(colour))).join(' ') : '';
+
+    const winner = msg.result?.winners?.[0];
+    const seats = [0, 1].filter((seat) => msg.players?.[seat]).sort((a, b) => (b === winner) - (a === winner));
+    places.replaceChildren(podium({
+      title,
+      places: seats.map((seat, i) => ({
+        player: msg.players[seat],
+        rank: msg.result?.draw ? 1 : i + 1,
+        line: msg.view.white == null ? '' : COLOUR[seat === msg.view.white ? 'w' : 'b'],
+      })),
+    }), el('p', { class: 'cx-none', text: `${how} after ${plural(turn, 'move')}`.trim() }));
+  }
+
+  function drawSheet(tally) {
+    if (!ui || msg.view.white == null) return;
+    const moves = msg.view.history || [];
+    for (const colour of ['w', 'b']) {
+      takenBy[colour].textContent = `${nameOf(seatOf(colour))} took`;
+      fillTray(trays[colour], tally.taken[colour], tally.lead[colour]);
+    }
+    noMoves.hidden = moves.length > 0;
+    history.draw(moves, moves.length);
+    ui.sheet('moves', { icon: '\ud83d\udcdc', label: 'Moves', content: sheet });
+  }
+
+  // ---- sounds and moments for what has just happened
+
+  function checkmate() {
+    sound('die-land');
+    buzz(msg.you == null || msg.result?.winners?.[0] === msg.you ? 'good' : 'bad');
+    later(reduced() ? 0 : FALL_MS, () => {
+      moment(stage, 'Checkmate', { level: 'medium', tone: 'neutral' });
+      sound(msg.you != null && msg.result?.winners?.[0] !== msg.you ? 'lose' : 'turn');
+    });
+  }
+
+  function celebrate(move, dragged) {
+    animateMove(board, move, dragged);
+    if (move.san.endsWith('#')) {
+      checkmate();
+      return;
+    }
+    if (move.rook) {
+      sound('wood');
+      later(150, () => sound('wood'));
+    } else {
+      sound(move.captured ? 'die-land' : 'wood');
+    }
+    if (msg.view.check) {
+      later(120, () => sound('clock'));
+      buzz('turn');
+      moment(stage, 'Check', { level: 'small', tone: 'bad' });
+    } else if (move.captured || msg.turn?.includes(msg.you)) {
+      buzz('tap');
+    }
   }
 
   function finale() {
     const result = msg.result || {};
-    const winner = result.winners?.[0];
-    const mate = !result.draw && msg.view.check && /#$/.test(msg.view.history?.at(-1) || '');
-    if (result.draw) stamp(stage, 'Nobody blinked', 'gold');
-    else if (mate) stamp(stage, pick('mate'), 'gold');
-    else stamp(stage, 'GG', 'gold');
-    if (winner != null && (msg.you == null || winner === msg.you)) {
-      confetti(root);
-      sound('win');
-    } else if (winner != null) {
-      sound('lose');
-    }
+    moment(stage, result.draw ? 'Draw' : 'Game over', { level: 'medium', tone: 'neutral' });
+    if (result.draw) sound('turn');
+    else sound(msg.you != null && result.winners?.[0] !== msg.you ? 'lose' : 'turn');
   }
 
+  function intro() {
+    versus(root, ['w', 'b'].map((colour) => {
+      const seat = seatOf(colour);
+      return { name: nameOf(seat), players: [msg.players?.[seat] || { label: nameOf(seat) }] };
+    }), `${nameOf(seatOf('w'))} plays white and starts`);
+  }
+
+  // ---- keys, visibility and new states
+
   function onKey(event) {
+    swallowClick = false;
     const steps = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -8, ArrowDown: 8 };
     const step = steps[event.key];
     if (event.key === 'Escape') {
-      selected = null;
-      promo.hidden = true;
-      draw();
+      dropDrag();
+      cancelPromotion();
       return;
     }
     if (!step) return;
@@ -500,19 +771,42 @@ export function mount(host, { send, nameOf }) {
     for (const [square, cell] of board.cells()) cell.tabIndex = square === focused ? 0 : -1;
     board.cell(focused).focus();
   }
+
+  const still = () => {
+    for (const animation of root.getAnimations?.({ subtree: true }) ?? []) {
+      // Endless ones cannot be finished.
+      if (animation.effect?.getTiming().iterations !== Infinity) animation.finish();
+    }
+  };
+  const onHidden = () => {
+    if (!document.hidden) return;
+    dropDrag();
+    still();
+  };
+
   board.node.addEventListener('keydown', onKey);
+  board.node.addEventListener('pointerdown', onPointerDown);
+  board.node.addEventListener('pointermove', onPointerMove);
+  board.node.addEventListener('pointerup', onPointerUp);
+  board.node.addEventListener('pointercancel', dropDrag);
   promo.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') cancelPromotion();
   });
+  document.addEventListener('visibilitychange', onHidden);
 
   function update(next) {
     const before = msg;
-    const changed = !before || before.view.fen !== next.view.fen;
+    const changed = !before || before.view.fen !== next.view.fen || before.status !== next.status;
     msg = next;
     const view = msg.view;
     const moves = view.history || [];
     const flipped = msg.you != null && view.white != null && msg.you !== view.white;
     const refocus = board.node.contains(document.activeElement);
+    const dropped = parked && view.last?.from === parked.from && view.last?.to === parked.to;
+    if (changed) {
+      dropDrag();
+      unpark();
+    }
     board.orient(flipped);
     pieces = parseFen(view.fen);
     list = positions(moves);
@@ -522,39 +816,56 @@ export function mount(host, { send, nameOf }) {
       promo.hidden = true;
     }
     if (!before || (before.view.white == null && view.white != null)) focused = flipped ? 'e7' : 'e2';
+
+    // Effects only for what changed while watching, never for the state found on load or reconnect.
+    const newMove = !!before && moves.length === (before.view.history?.length || 0) + 1 && list.length === moves.length + 1;
+    const watched = !document.hidden && performance.now() - lastMoveAt > QUICK_MS;
+    if (newMove) lastMoveAt = performance.now();
+    // Set before drawing, so the mated king falls rather than appearing already down.
+    if (newMove && watched && moves.at(-1).endsWith('#')) root.classList.add('falls');
     draw();
     if (refocus) board.cell(focused)?.focus();
 
     const bottomColour = flipped ? 'b' : 'w';
-    const seatOf = (colour) => {
-      const white = view.white ?? 0;
-      return colour === 'w' ? white : 1 - white;
-    };
     // Until colours are chosen the viewer's own seat stays at the bottom.
     const bottomSeat = view.white == null ? msg.you ?? 0 : seatOf(bottomColour);
     const tally = tallies(list);
     bottom.draw(bottomSeat, bottomColour, tally);
     top.draw(1 - bottomSeat, bottomColour === 'w' ? 'b' : 'w', tally);
-    history.draw(moves, moves.length);
     coin.update(msg);
     // A game that ends before the colours are chosen leaves no toss to show.
     toss.hidden = msg.status === 'finished' && (view.phase === 'toss' || view.phase === 'choose');
+    drawEnd();
+    drawSheet(tally);
 
-    const [text, tone] = status();
-    chip.textContent = text;
-    chip.dataset.tone = tone;
-    const mover = moves.length % 2 ? 'White' : 'Black';
-    live.textContent = moves.length ? `${mover} played ${moves.at(-1)}. ${text}` : text;
+    let line = '';
+    if (newMove) {
+      const move = list.at(-1).move;
+      line = spokenMove(move, list.at(-2).pieces.get(move.from));
+      if (msg.status === 'playing' && msg.turn?.includes(msg.you)) line += ' Your move.';
+    }
+    if (msg.status === 'finished' && before?.status !== 'finished') {
+      const { title, how } = resultText();
+      line = `${line} ${title}. ${how}`.trim();
+    }
+    if (line) spoken.textContent = line;
 
-    // Effects only for what changed while watching, never for the state found on load or reconnect.
-    if (!before) return;
-    if (moves.length === (before.view.history?.length || 0) + 1 && list.length === moves.length + 1) celebrate(list.at(-1).move);
-    if (msg.status === 'finished' && before.status !== 'finished') finale();
+    if (!before || document.hidden) return;
+    if (before.view.white == null && view.white != null && msg.status === 'playing') intro();
+    if (newMove && watched) celebrate(list.at(-1).move, dropped);
+    if (msg.status === 'finished' && before.status !== 'finished' && !moves.at(-1)?.endsWith('#')) finale();
   }
 
   return {
     update,
     destroy() {
+      dropDrag();
+      unpark();
+      timers.forEach(clearTimeout);
+      document.removeEventListener('visibilitychange', onHidden);
+      // A tap skips the intro, which also clears its timer.
+      root.querySelector('.fx-versus')?.click();
+      for (const animation of root.getAnimations?.({ subtree: true }) ?? []) animation.cancel();
       coin.destroy();
       root.remove();
     },

@@ -1,27 +1,83 @@
-/* Chess: wooden board, drawn pieces, move effects. Colours fall back when arcade.css variables are absent. */
+/* Chess: wood, paper and soft shadows. The live board fills .gm-play (the size container "play") without
+   scrolling; the replay on the history page uses the same board. */
+.cx,
+.cx-sheet {
+  --cx-light: #f0dcb8;
+  --cx-dark: #b48257;
+  --cx-frame: #6f4a2c;
+  --cx-hi: #e8b84a;
+  --cx-paper: #fbf5e9;
+  --cx-ink: #33241a;
+  --cx-muted: #6e5a48;
+  --cx-line: #e0d2ba;
+  --cx-warn: #a4232c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .cx,
+  :root:not([data-theme='light']) .cx-sheet {
+    --cx-light: #cfb48c;
+    --cx-dark: #8a5f3e;
+    --cx-frame: #4a301d;
+    --cx-paper: #2a211a;
+    --cx-ink: #f2e8da;
+    --cx-muted: #bfae9a;
+    --cx-line: #443528;
+    --cx-warn: #ff9a9f;
+  }
+}
+:root[data-theme='dark'] .cx,
+:root[data-theme='dark'] .cx-sheet {
+  --cx-light: #cfb48c;
+  --cx-dark: #8a5f3e;
+  --cx-frame: #4a301d;
+  --cx-paper: #2a211a;
+  --cx-ink: #f2e8da;
+  --cx-muted: #bfae9a;
+  --cx-line: #443528;
+  --cx-warn: #ff9a9f;
+}
+
 .cx {
-  --cx-light: #f6dfb4;
-  --cx-dark: #b7784a;
-  --cx-frame: #6d3f22;
-  --cx-hi: var(--g-sun, #ffd23f);
-  --cx-hot: var(--g-pink, #ff4d8d);
-  --cx-go: var(--g-lime, #7ed957);
-  --cx-ink: var(--g-ink, var(--text));
-  --cx-card: var(--g-card, var(--surface));
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   width: 100%;
   max-width: 520px;
+  margin-inline: auto;
   color: var(--cx-ink);
 }
-.cx [hidden] {
+.cx [hidden],
+.cx-sheet [hidden] {
   display: none !important;
 }
-.cx-toss:empty {
-  display: none;
+
+/* The live table: result, a strip, the board as large as the rest allows, a strip. */
+.games .cx-live {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  max-width: 640px;
+  height: 100cqh;
+  overflow: hidden;
 }
+.games .cx-fit {
+  container-type: size;
+  flex: 0 1 100cqw;
+  min-height: 0;
+}
+.games .cx-live .cx-stage {
+  width: min(100cqw, 100cqh);
+  margin-inline: auto;
+}
+.games .cx-live .cx-player,
+.games .cx-live .cx-end {
+  flex: none;
+  width: min(100%, max(300px, 100cqh - 100px));
+  margin-inline: auto;
+}
+
 .cx-sr {
   position: absolute;
   width: 1px;
@@ -32,63 +88,73 @@
   white-space: nowrap;
 }
 
-.cx-chip {
-  justify-self: center;
+/* The toss lies on the board until colours are chosen. */
+.cx-toss {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgb(35 20 8 / 0.5);
+}
+.cx-toss:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.games .cx-toss .toss {
+  width: min(92%, 340px);
   margin: 0;
-  padding: 4px 18px;
-  border-radius: 999px;
-  background: var(--cx-hi);
-  color: #2b1b0e;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-.cx-chip[data-tone='good'] {
-  background: var(--cx-go);
-}
-.cx-chip[data-tone='bad'] {
-  background: var(--cx-hot);
-  color: #2a0413;
-}
-.cx-chip[data-tone='wait'] {
-  background: var(--g-sky, #7cd4ff);
+  padding: 8px 10px;
+  gap: 6px;
 }
 
+/* Player strips */
 .cx-player {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  padding: 6px 10px;
-  border: 2px solid var(--border);
-  border-radius: 14px;
-  background: var(--cx-card);
+  gap: 8px;
+  box-sizing: border-box;
+  height: 44px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--cx-line);
+  border-radius: 12px;
+  background: var(--cx-paper);
+  box-shadow: 0 1px 3px rgb(60 35 10 / 0.14);
 }
 .cx-player.is-turn {
-  border-color: var(--cx-hi);
-  box-shadow: 0 0 0 3px var(--cx-hi);
+  border-color: var(--cx-frame);
+  box-shadow: inset 5px 0 0 var(--cx-hi), 0 2px 8px rgb(60 35 10 / 0.25);
+}
+.cx-face {
+  flex: none;
+  display: grid;
 }
 .cx-face:empty {
   display: none;
 }
 .cx-who {
   display: grid;
-  gap: 2px;
+  flex: 1;
   min-width: 0;
+  line-height: 1.2;
 }
 .cx-title {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .cx-name {
   overflow: hidden;
+  font-size: 14px;
+  font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cx-dot {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border: 2px solid #8a6a4a;
   border-radius: 50%;
 }
@@ -96,98 +162,198 @@
   background: #fff8ea;
 }
 .cx-dot[data-colour='b'] {
-  background: #2b2140;
+  background: #33241a;
 }
 .cx-tray {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  min-height: 22px;
-}
-.cx-tray:has(.cx-art) {
-  padding: 0 10px 0 4px;
-  border-radius: 999px;
-  background: #d9b98a;
-  color: #2b1b0e;
+  min-width: 0;
+  min-height: 18px;
+  overflow: hidden;
 }
 .cx-tray .cx-art {
-  width: 22px;
-  height: 22px;
-  margin-right: -6px;
+  flex: 0 1 18px;
+  min-width: 7px;
+  height: 18px;
+  margin-right: -5px;
+  overflow: visible;
+}
+/* Pieces need a mid tone behind them to show in both themes. */
+.cx-tray:has(.cx-art) {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 8px 0 3px;
+  border-radius: 999px;
+  background: #cdae82;
+  color: #2b1b0e;
 }
 .cx-lead {
-  margin-left: 12px;
-  font-size: 13px;
+  margin-left: 9px;
+  font-size: 12px;
+}
+.cx-tag {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--cx-hi);
+  color: #2b1b0e;
+  font-size: 12px;
+  font-weight: 800;
+}
+.cx-player.is-check .cx-tag {
+  background: #a4232c;
+  color: #fff;
+}
+.cx-player.is-check .cx-tag::before {
+  content: '! ';
 }
 
+/* The result, above a board that stays as it ended. */
+.cx-end {
+  display: grid;
+  justify-items: center;
+  box-sizing: border-box;
+  padding: 4px 10px;
+  border: 1px solid var(--cx-line);
+  border-radius: 12px;
+  background: var(--cx-paper);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+}
+.cx-end-title {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  line-height: 1.2;
+}
+.cx-facts {
+  color: var(--cx-muted);
+}
+.cx-facts:empty {
+  display: none;
+}
+/* Where height is short, the result takes the strips' place so the board keeps its size. */
+@container play (max-height: 540px) {
+  .games .cx-live.is-over .cx-player {
+    display: none;
+  }
+}
+@container play (max-height: 400px) {
+  .games .cx-live .cx-facts {
+    display: none;
+  }
+}
+
+/* The words of a moment fit the smallest board on one line. */
+.games .cx-stage .fx-word {
+  font-size: min(9cqw, 2rem);
+  white-space: nowrap;
+}
+
+/* Board */
 .cx-stage {
   position: relative;
-  padding: 10px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #8d5530, var(--cx-frame) 45%, #4b2814);
-  box-shadow: 0 10px 24px rgb(40 20 5 / 0.35), inset 0 0 0 2px rgb(255 225 170 / 0.35);
-}
-.cx-stage.shake {
-  animation: cx-shake 0.45s ease-in-out;
+  box-sizing: border-box;
+  aspect-ratio: 1;
+  padding: clamp(2px, calc(2cqw - 4px), 8px);
+  border-radius: 10px;
+  background: linear-gradient(135deg, #8d6039, var(--cx-frame) 45%, #3f2716);
+  box-shadow: 0 6px 16px rgb(40 20 5 / 0.3), inset 0 0 0 1px rgb(255 225 170 / 0.3);
 }
 .cx-board {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  border: 2px solid #3d200f;
-  border-radius: 4px;
+  border-radius: 3px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .cx-sq {
   position: relative;
   display: block;
   aspect-ratio: 1;
   min-width: 0;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background-color: var(--cx-light);
-  color: #6d3f22;
+  /* Faint wood grain. */
+  background-image: repeating-linear-gradient(96deg, rgb(110 60 20 / 0.07) 0 2px, transparent 2px 7px);
+  color: #5f3c20;
   font: inherit;
 }
 .cx-sq[data-tone='dark'] {
   background-color: var(--cx-dark);
-  color: #ffe9c6;
-}
-/* Faint wood grain. */
-.cx-sq {
-  background-image: repeating-linear-gradient(96deg, rgb(110 60 20 / 0.08) 0 2px, transparent 2px 7px);
+  color: #fff3dc;
 }
 button.cx-sq.movable,
 button.cx-sq.target {
   cursor: pointer;
 }
+button.cx-sq.movable {
+  cursor: grab;
+}
 .cx-sq.last {
-  box-shadow: inset 0 0 0 100px rgb(255 214 40 / 0.42);
+  box-shadow: inset 0 0 0 100px rgb(245 196 40 / 0.4);
 }
 .cx-sq.selected {
-  box-shadow: inset 0 0 0 100px rgb(80 200 120 / 0.55), inset 0 0 0 3px #176b35;
+  box-shadow: inset 0 0 0 100px rgb(108 140 70 / 0.55);
 }
 .cx-sq.target::after {
   content: '';
   position: absolute;
-  inset: 36%;
+  inset: 35%;
   border-radius: 50%;
-  background: rgb(20 90 45 / 0.6);
+  background: rgb(40 62 20 / 0.6);
   pointer-events: none;
 }
 .cx-sq.capture::after {
-  inset: 3%;
+  inset: 2%;
+  box-sizing: border-box;
+  border: 4px solid rgb(40 62 20 / 0.7);
   background: none;
-  border: 4px solid rgb(200 20 70 / 0.85);
+}
+.cx-sq.over {
+  box-shadow: inset 0 0 0 3px rgb(60 35 10 / 0.6);
+}
+.cx-sq.over.target {
+  box-shadow: inset 0 0 0 100px rgb(108 140 70 / 0.6), inset 0 0 0 4px #fff;
 }
 .cx-sq.check {
-  background-image: radial-gradient(circle, #ff2e5f 0 30%, rgb(255 46 95 / 0.55) 55%, transparent 78%);
-  animation: cx-alarm 0.9s ease-in-out infinite alternate;
+  background-image: radial-gradient(circle, #d92d3a 0 35%, rgb(217 45 58 / 0.6) 58%, transparent 80%);
+}
+.cx-sq.check::before,
+.cx-sq.mated::before {
+  content: '!';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 36%;
+  height: 36%;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #a4232c;
+  color: #fff;
+  font-size: clamp(10px, 2.8cqw, 15px);
+  font-weight: 900;
+  line-height: 1;
+  pointer-events: none;
+}
+.cx-sq.mated::before {
+  content: '#';
 }
 .cx-sq:focus-visible {
   z-index: 2;
-  outline: 4px solid #1667d9;
-  outline-offset: -4px;
+  outline: 3px solid #1667d9;
+  outline-offset: -3px;
 }
 .cx-slot {
   position: absolute;
@@ -196,17 +362,42 @@ button.cx-sq.target {
   pointer-events: none;
 }
 .cx-slot .cx-art {
+  display: block;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 2px 1px rgb(40 15 0 / 0.4));
-  transition: transform 0.15s;
+  filter: drop-shadow(0 2px 1px rgb(40 15 0 / 0.35));
 }
-.cx-sq.selected .cx-art {
-  transform: translateY(-7%) scale(1.08);
+.cx-sq.lifted .cx-slot {
+  opacity: 0.3;
 }
-.cx-sq.mated .cx-art {
-  transform: rotate(82deg);
-  transition: transform 0.6s cubic-bezier(0.5, 0, 0.6, 1.6);
+.cx-sq.landing .cx-slot {
+  visibility: hidden;
+}
+/* The beaten king lies down. With reduced motion it only keeps its mark. */
+@media (prefers-reduced-motion: no-preference) {
+  .cx-sq.mated .cx-art {
+    transform: rotate(84deg);
+    transform-origin: 50% 80%;
+  }
+  .cx.falls .cx-sq.mated .cx-art {
+    animation: cx-fall 0.7s cubic-bezier(0.5, 0, 0.8, 0.6) both;
+  }
+}
+.cx-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.cx-ghost .cx-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 8px 6px rgb(30 12 0 / 0.45));
+}
+.cx-ghost.is-down .cx-art {
+  filter: drop-shadow(0 2px 1px rgb(40 15 0 / 0.35));
 }
 .cx-art path {
   stroke-width: 1.6;
@@ -214,7 +405,7 @@ button.cx-sq.target {
   stroke-linecap: round;
 }
 .cx-art.cx-w .body {
-  fill: #fff8e8;
+  fill: #fffaec;
   stroke: #4a2b14;
 }
 .cx-art.cx-w .line {
@@ -225,20 +416,20 @@ button.cx-sq.target {
   fill: #4a2b14;
 }
 .cx-art.cx-b .body {
-  fill: #33254d;
-  stroke: #150c24;
+  fill: #3b271a;
+  stroke: #160c05;
 }
 .cx-art.cx-b .line {
   fill: none;
-  stroke: #e9d8ff;
+  stroke: #f0dcb8;
 }
 .cx-art.cx-b .dot {
-  fill: #e9d8ff;
+  fill: #f0dcb8;
 }
 .cx-rank,
 .cx-file {
   position: absolute;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 800;
   line-height: 1;
   pointer-events: none;
@@ -252,63 +443,77 @@ button.cx-sq.target {
   bottom: 2px;
 }
 
-.cx-burst {
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  pointer-events: none;
-}
-.cx-burst i {
-  position: absolute;
-  inset: 0;
-}
-.cx-burst b {
-  position: absolute;
-  top: 42%;
-  left: 46%;
-  width: 9%;
-  height: 18%;
-  border-radius: 999px;
-  background: var(--cx-hot);
-  animation: cx-burst 0.65s ease-out forwards;
-}
-.cx-burst i:nth-child(odd) b {
-  background: var(--cx-hi);
-}
-
+/* Promotion: a column of pieces beside the pawn. */
 .cx-promo {
   position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 16px;
-  background: rgb(30 12 40 / 0.72);
+  top: 2px;
+  z-index: 7;
+  display: grid;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--cx-line);
+  border-radius: 12px;
+  background: var(--cx-paper);
+  box-shadow: 0 8px 22px rgb(30 15 0 / 0.5);
 }
 .cx-pick {
-  width: 68px;
-  height: 68px;
-  padding: 4px;
-  border: 3px solid var(--cx-hi);
-  border-radius: 16px;
+  width: clamp(48px, 13cqw, 64px);
+  height: clamp(48px, 13cqw, 64px);
+  padding: 3px;
+  border: 1px solid var(--cx-frame);
+  border-radius: 9px;
   background: var(--cx-light);
-  color: #4a2b14;
+  color: #33241a;
   cursor: pointer;
-  animation: cx-pop 0.25s ease-out;
 }
 .cx-pick .cx-art {
   width: 100%;
   height: 100%;
 }
 .cx-cancel {
-  font-size: 34px;
+  font-size: 28px;
   line-height: 1;
 }
 
+/* The moves sheet */
+.cx-sheet {
+  display: grid;
+  gap: 10px;
+  color: var(--cx-ink);
+}
+.cx-taken {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cx-taken .cx-name {
+  flex: 0 1 auto;
+}
+.cx-taken .cx-tray {
+  flex: 0 1 auto;
+}
+.cx-none {
+  margin: 0;
+  color: var(--cx-muted);
+  text-align: center;
+}
+.cx-sheet .cx-moves {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+}
+.cx-sheet .cx-moves li {
+  display: grid;
+  grid-template-columns: 3em 1fr 1fr;
+  border-radius: 8px;
+  border: 0;
+}
+.cx-sheet .cx-moves li:nth-child(odd) {
+  background: var(--cx-paper);
+}
+
+/* Move list: a row of chips on the replay */
 .cx-moves {
   position: relative;
   display: flex;
@@ -324,13 +529,12 @@ button.cx-sq.target {
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--cx-line);
   border-radius: 999px;
-  background: var(--cx-card);
   font-size: 13px;
 }
 .cx-num {
-  color: var(--muted);
+  color: var(--cx-muted);
 }
 .cx-move {
   min-width: 28px;
@@ -353,6 +557,10 @@ button.cx-move {
   color: #2b1b0e;
 }
 
+/* Replay controls */
+.cx-replay {
+  max-width: min(520px, max(300px, calc(100vh - 210px)));
+}
 .cx-controls {
   display: flex;
   justify-content: center;
@@ -364,9 +572,9 @@ button.cx-move {
   width: 48px;
   height: 48px;
   padding: 0;
-  border: 2px solid var(--border);
+  border: 1px solid var(--cx-line);
   border-radius: 50%;
-  background: var(--cx-card);
+  background: var(--cx-paper);
   color: var(--cx-ink);
   cursor: pointer;
 }
@@ -390,54 +598,8 @@ button.cx-move {
   font-weight: 700;
 }
 
-@media (max-width: 420px) {
-  .cx-stage {
-    margin-inline: -8px;
-    padding: 4px;
-    border-radius: 10px;
-  }
+@keyframes cx-fall {
+  0% { transform: rotate(0); }
+  25% { transform: rotate(-7deg); }
+  100% { transform: rotate(84deg); }
 }
-
-/* A running match on a phone: both players and the whole board fit one screen; the move list is below. */
-@media (max-width: 639px) {
-  .games.is-playing .cx { gap: 6px; max-width: 520px; }
-  .is-playing .cx-toss:not(:has(> :not([hidden]))) { display: none; }
-  .is-playing .cx-chip { padding: 1px 14px; font-size: 13px; }
-  .is-playing .cx-player { min-height: 44px; padding: 2px 8px; }
-  .is-playing .cx-who { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .is-playing .cx-stage {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: max(264px, min(520px, 100dvh - 264px));
-    margin-inline: auto;
-    padding: 4px;
-    border-radius: 10px;
-  }
-}
-
-@keyframes cx-shake {
-  20% { transform: translateX(-9px) rotate(-0.8deg); }
-  40% { transform: translateX(8px) rotate(0.8deg); }
-  60% { transform: translateX(-6px); }
-  80% { transform: translateX(4px); }
-}
-@keyframes cx-alarm {
-  to { background-color: #ff8aa8; }
-}
-@keyframes cx-burst {
-  to { transform: translateY(-260%) scale(0.2); opacity: 0; }
-}
-@keyframes cx-pop {
-  from { transform: scale(0.4); opacity: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cx *,
-  .cx-stage.shake {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
-.games .cx { --cx-ink: var(--text); margin-inline: auto; max-width: min(520px, max(300px, calc(100vh - 210px))); }
-.games .cx-chip { color: #2b1b0e; }

@@ -1,10 +1,11 @@
-// Hand cricket engine: two sides of 1-4, a toss, overs, wickets and a scorecard.
+// Hand cricket engine: two sides of 1-4, a toss, overs, a chosen number of wickets and a scorecard.
 // Each ball the striker and the bowler secretly pick 1..6. Same number: out. Otherwise the striker scores the pick.
 // Pure: no Date, no Math.random, inputs are never mutated.
 
 const TURN_MS = 30000;
-const OVERS = [1, 2, 5];
+const OVERS = [1, 2, 5, 10];
 const MAX_SIDE = 4;
+const MAX_WICKETS = 10;
 
 const illegal = () => {
   throw new Error('illegal');
@@ -47,8 +48,9 @@ function startInnings(state, battingTeam) {
   state.card.innings.push({ team: battingTeam, runs: 0, wickets: 0, balls: 0, batting: [], bowling: [], fow: [] });
 }
 
+// A batter who is out gets a new row on coming back, so an out row never changes.
 function row(list, seat, blank) {
-  let found = list.find((r) => r.seat === seat);
+  let found = list.find((r) => r.seat === seat && !r.out);
   if (!found) {
     found = { seat, ...blank };
     list.push(found);
@@ -140,11 +142,13 @@ export function create(seats, rng, options = {}) {
   if (!Array.isArray(teams) || teams.length !== seats || !teams.every((t) => t === 0 || t === 1)) illegal();
   const sizes = [0, 1].map((team) => teams.filter((t) => t === team).length);
   if (sizes.some((n) => n < 1 || n > MAX_SIDE)) illegal();
+  const wickets = opts.wickets === undefined ? Math.max(...sizes) : opts.wickets;
+  if (!Number.isInteger(wickets) || wickets < 1 || wickets > MAX_WICKETS) illegal();
   return {
     phase: 'toss',
     overs,
     teams: [...teams],
-    wickets: Math.max(...sizes),
+    wickets,
     toss: { caller: teams.indexOf(1), call: null, coin: null, winner: null, choice: null },
     innings: 1,
     battingTeam: null,

@@ -52,3 +52,71 @@ The emulator is a Java program, which is the only reason a JDK appears in the se
 - **Idle rooms cost nothing.** Sockets hibernate, pings are answered without waking the object, and nothing polls.
 - **Coins cannot be sent by a browser.** Only the Functions (a stored vote, a published photo) and finished tables can award them, once per item and with a daily cap.
 - **It is optional.** Without the repository variable `LIVE_WORKER` the site deploys as before and hides the Chat and Games links.
+
+### Which file does what
+
+| File | Role |
+|---|---|
+| `gallery/js/views/games.js` | Lobby (`#/games`) and one table (`#/games/<id>`), with presets, the custom match sheet and the result picture. |
+| `gallery/js/views/game-history.js` | Match history. |
+| `gallery/js/live.js` | Browser client: one hub socket, one socket per table, unread count. |
+| `gallery/js/games/shell.js` | Full screen, screen kept on, bottom sheets. |
+| `gallery/js/games/fx.js` | Sounds, moments, vibration, crowd and heartbeat beds. |
+| `gallery/js/games/toss.js` | The coin toss before hand cricket and chess. |
+| `gallery/js/games/{handcricket,uno,ludo,penfight,chess}.js` | Board drawing for each game. Each exports `mount(host, {send, nameOf, ui})`. |
+| `gallery/js/games/share-card.js` | Result picture, a 1080x1350 PNG drawn on a canvas. |
+| `gallery/css/arcade.css`, `arcade-lobby.css` | Shared look and the lobby and table layout. |
+| `gallery/css/game-*.css` | One file per game. |
+| `gallery/js/voice.js` | Picks the voice server or direct calls on join (`openVoice`), and runs direct calls. |
+| `gallery/js/voice-sfu.js` | Voice through the voice server. |
+| `gallery/js/voice-lounge.js`, `gallery/css/voice.css` | The common voice room: its card, controls and the bar that stays on screen. |
+| `gallery/live/src/index.js` | Worker entry. Exports the `Hub` and `Table` classes. |
+| `gallery/live/src/hub.js` | Chat, coins, lobby, invites, leaderboard and the common voice room. |
+| `gallery/live/src/table.js` | One table: seats, moves, turn timer, result, and its voice room. |
+| `gallery/live/src/games/*.js` | Game rules on the server. `index.js` lists them. |
+| `gallery/live/src/voice-room.js` | Voice logic shared by the Hub and the tables. |
+| `gallery/functions/api/live/*`, `gallery/functions/_shared/live.js` | Pages side: checks the login and approval, then forwards the WebSocket to a binding. |
+| `gallery/manifest.webmanifest`, `gallery/icons/` | Web app manifest and icons, linked from `index.html`. |
+| `gallery/live/dev/server.mjs`, `gallery/live/dev/phones.py` | Local try-out server and the phone checker. |
+
+### How a table and the hub talk to the browser
+
+- A browser opens one socket to the hub (`/api/live/hub`) and one to each table it sits at (`/api/live/table/<id>`). The Pages Function checks the login and approval, sets the identity headers itself, and hands the socket to the Durable Object. Nothing the browser sent, including the token, reaches the object.
+- Browsers send moves. The table applies the rules, the dice, the cards and the timers, and it never sends a hidden hand to anyone else.
+- A rematch goes from the table to the hub, which lists the new table and starts it. The message formats are in [`gallery/live/CONTRACT.md`](../gallery/live/CONTRACT.md).
+
+### Voice
+
+- Each person sends one microphone track to Cloudflare Realtime (the voice server, or SFU) and pulls the others' tracks from it. The Worker makes every call to the SFU, so its keys are never sent to a browser.
+- On join, the browser asks the server whether the voice server is set up. If it is, the browser uses the voice server. Otherwise a table uses direct calls between the browsers, signalled through the server. If the server does not answer within 5 seconds, direct calls are used. The common room never uses direct calls: without the voice server it reports that voice is off.
+- With the TURN keys, the answer includes TURN relay servers (credentials last 6 hours). Without them only STUN is used.
+- Room sizes: a table holds 8 people and the common room holds 30. The common room joins muted, and a person with a chat mute cannot speak there.
+- Admins can remove someone from voice (they are told they were removed) or silence them (their track is dropped and they are told). An admin's chat mute with minutes above zero also silences. Admin status comes from the `ADMIN_EMAILS` Pages secret, the same list as the rest of the site. Others get `not_admin`.
+- Nothing about voice is written to storage, and audio is not recorded. Game results and move logs are kept for match history, as before.
+- Voice is not yet tried with real Cloudflare keys or real phones. The tests use a fake Cloudflare.
+
+### Worker secrets
+
+Set these from `gallery/live` with `wrangler secret put <NAME>`, once for each name. Never put them in `wrangler.toml`.
+
+| Name | What it is | Without it |
+|---|---|---|
+| `SFU_APP_ID` | Realtime app id | No voice server: direct calls at tables, no common room. |
+| `SFU_APP_SECRET` | Realtime app secret | Same as above. |
+| `TURN_KEY_ID` | TURN key id | Voice uses STUN only. |
+| `TURN_KEY_TOKEN` | TURN key token | Voice uses STUN only. |
+
+Cost: the voice server has a shared free allowance of 1,000 GB a month, then $0.05 per GB.
+
+### Running the tests
+
+From `gallery/live`:
+
+- Voice only: `node --test tests/v3-voice.test.mjs tests/v3-voice-sfu.test.mjs`.
+- One area: `node --test tests/<file>`.
+- Everything: `npm test`. It runs every `tests/*.test.mjs` file and is slow.
+
+### Local try-out
+
+- Server: `node gallery/live/dev/server.mjs [port]` (default 8790), then open `http://localhost:8790/?as=ua#/games`. `?as=` takes `ua` to `uh` for students or `adm` for an admin. It runs the real hub and tables with fabricated demo data and pretend logins, and serves the site from the repository. Reload the page after a browser edit, and restart the server after a server edit. `FAKE_SFU=1` turns on a pretend voice server, which handles signalling only, with no sound.
+- Phones: `python gallery/live/dev/phones.py <game> <players> --out <folder>`, with optional `--options '{"overs":5}'`, `--moves 8`, `--dark`, `--size 360x640` and `--port`. It needs `pip install playwright`. It saves pictures and checks that nothing scrolls. Without `--size` it uses 360x640, 390x844 and 412x915.

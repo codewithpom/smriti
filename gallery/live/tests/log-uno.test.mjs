@@ -91,7 +91,7 @@ test('the log keeps only the newest 2000 entries', () => {
 });
 
 test('record summarises turns with singular and plural wording', () => {
-  assert.deepEqual(record({ log: [] }), { summary: '0 turns', details: { kind: 'uno', log: [] } });
+  assert.deepEqual(record({ log: [] }), { summary: '0 turns', details: { kind: 'uno', log: [], options: { stack: false, rounds: 1 } } });
   const one = record({ log: [{ s: 0, a: 'draw', n: 1 }, { s: 0, a: 'pass' }] });
   assert.equal(one.summary, '1 turn');
   const many = record({ log: [{ s: 0, a: 'play', card: { c: 'r', v: '5' } }, { s: 1, a: 'pass' }] });
