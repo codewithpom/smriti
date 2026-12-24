@@ -22,11 +22,11 @@ function photoDate(value) {
   return d.getFullYear() === y && d.getMonth() === month - 1 && d.getDate() === day ? d : null;
 }
 
-function tile(p) {
+function tile(p, reason) {
   const people = new Set(Array.isArray(p.people) ? p.people.filter(Boolean) : []).size;
   const a = el('a', {
     class: 'tile gp-tile', href: '#/photo/' + encodeURIComponent(p.id),
-    'aria-label': `Open photo: ${p.alt || 'Photo'}${people ? `, ${people} recognised people` : ''}`,
+    'aria-label': `Open photo: ${p.alt || 'Photo'}${people ? `, ${people} recognised people` : ''}${reason ? `. Matched: ${reason}` : ''}`,
     style: { backgroundColor: p.color || 'var(--raised)' },
   }, el('img', {
     src: imgUrl(p.thumb), width: Number(p.tw) > 0 ? p.tw : 300,
@@ -34,10 +34,13 @@ function tile(p) {
     alt: p.alt || '', loading: 'lazy', decoding: 'async',
   }));
   if (people) a.append(el('span', { class: 'gp-people-count', 'aria-hidden': 'true', text: `${people} ${people === 1 ? 'person' : 'people'}` }));
+  if (reason) a.append(el('span', { class: 'gp-why', 'aria-hidden': 'true', title: reason, text: reason }));
   return a;
 }
 
-function groupsFor(entries) {
+// ordered: the entries are already ranked, so they stay together and in order.
+export function groupsFor(entries, { ordered = false } = {}) {
+  if (ordered) return entries.length ? [entries] : [];
   const months = new Map();
   for (const e of entries) {
     const key = e.date ? `${e.date.getFullYear()}-${e.date.getMonth()}` : 'none';
@@ -85,13 +88,14 @@ function sizeRun(run, width, target) {
 
 export function renderGrid(container, photos, opts = {}) {
   container.classList.add('grid', 'gp-grid');
-  const entries = photos.map((p) => ({ photo: p, date: photoDate(p.date), ratio: ratio(p), tile: tile(p) }));
-  entries.sort((a, b) => (b.date ? +b.date : -Infinity) - (a.date ? +a.date : -Infinity));
+  const { ordered = false, reasons } = opts;
+  const entries = photos.map((p) => ({ photo: p, date: photoDate(p.date), ratio: ratio(p), tile: tile(p, reasons?.get(p.id)) }));
+  if (!ordered) entries.sort((a, b) => (b.date ? +b.date : -Infinity) - (a.date ? +a.date : -Infinity));
   const runs = [];
-  const sections = groupsFor(entries).map((month) => {
-    const title = month[0].date?.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) || 'No date';
+  const sections = groupsFor(entries, { ordered }).map((month) => {
+    const title = ordered ? 'Best matches' : month[0].date?.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) || 'No date';
     const section = el('section', { class: 'gp-month', 'aria-label': title }, el('h2', { class: 'gp-month-title', text: title }));
-    for (const run of runsFor(month)) {
+    for (const run of ordered ? [{ day: null, entries: month }] : runsFor(month)) {
       if (run.day != null) section.append(el('h3', { class: 'gp-day-title', text: new Date(run.day).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) }));
       run.host = el('div', { class: 'gp-photo-run' }, run.entries.map((e) => e.tile));
       section.append(run.host); runs.push(run);

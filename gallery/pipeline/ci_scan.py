@@ -19,9 +19,11 @@ import assets
 import build
 import catalog as catalog_mod
 import dedupe
+import describe_open
 import faces
 import obfuscate
 import people_store
+import vectors
 from remote import SITE_JSON, STATE_ALLOWLIST, QuotaDeferred, migrate, open_remote, supports_originals, usage
 
 PIPE = Path(__file__).resolve().parent
@@ -38,6 +40,11 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+# The open model takes one to three minutes a photo; anything over the limit waits for the next Antigravity run.
+DESCRIBE_LIMIT = 40
+DESCRIBE_SECONDS = 1800
+
+
 def _safe_print(text):
     print(text, flush=True)
 
@@ -49,6 +56,22 @@ def _pipeline_output(verbose, function, *args, **kwargs):
     if verbose:
         print(stream.getvalue(), end="")
     return result
+
+
+REBUILD = "state/rebuild.json"
+
+
+def _forget_removed(catalog):
+    """What was read from a photo goes when the photo does."""
+    kept = {entry["id"] for entry in catalog}
+    for name in ("descriptions.json", "places.json"):
+        path = DATA / name
+        if not path.exists():
+            continue
+        store = json.loads(path.read_text(encoding="utf-8"))
+        rows = {pid: row for pid, row in store["photos"].items() if pid in kept}
+        if len(rows) != len(store["photos"]):
+            path.write_text(json.dumps({**store, "photos": rows}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
 def _status(remote, state, stage, step, steps, started, counts=None):
@@ -444,6 +467,7 @@ def pages_config(env, web_files=""):
         lines.append(f'FIREBASE_STORAGE_BUCKET = "{values["FIREBASE_STORAGE_BUCKET"]}"')
     if web_files:
         lines.append(f'WEB_FILES = "{web_files}"')
+    lines.extend(["", "[ai]", 'binding = "AI"'])   # search by meaning (functions/api/meaning.js)
     if values["LIVE_WORKER"]:
         # Chat and games live in a separate Worker; Pages only binds its Durable Objects.
         for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table")):
@@ -484,7 +508,8 @@ def scan(args, remote=None):
         review_snapshot = remote.ls("review/")
         # Facebook goes first, so that a day with nothing new stops before the expensive pull.
         fb_photos, fb_changed = _fetch_facebook(remote, verbose) if args.fetch_facebook else ([], False)
-        if (not pending_snapshot and not review_snapshot and not fb_photos and
+        rebuild = remote.get(REBUILD) is not None   # descriptions, events or places were sent from a PC
+        if (not pending_snapshot and not review_snapshot and not fb_photos and not rebuild and
                 not args.recluster and not args.reembed and not args.eval):
             if fb_changed:
                 remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
@@ -621,9 +646,18 @@ def scan(args, remote=None):
         catalog, changed, deleted_images, deleted_reviews = _apply_reviews(remote, catalog, statuses, fx_cache)
         counts["published"] = sum(1 for rows in statuses.values() for row in rows if row.get("state") == "live")
         path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+        _forget_removed(catalog)
+        if process_entries and os.environ.get("DESCRIBE_PHOTOS", "").lower() == "true":
+            stage = "describe"
+            kept = {entry["id"] for entry in catalog}
+            got = describe_open.run([(e["id"], SRC / e["file"]) for e in process_entries if e["id"] in kept],
+                                    DATA / "descriptions.json", describe_open.start, limit=DESCRIBE_LIMIT, seconds=DESCRIBE_SECONDS)
+            _safe_print(f"descriptions: done={got['done']} failed={got['failed']} left={got['left']}")
         stage = "build"
         _status(remote, "running", stage, 8, steps, started, counts)
         _pipeline_output(verbose, build.main)
+        if os.environ.get("CLOUDFLARE_API_TOKEN") and os.environ.get("CLOUDFLARE_ACCOUNT_ID"):
+            vectors.update(json.loads((DATA / "photos.json").read_text(encoding="utf-8")), DATA / "vectors.json", vectors.cloudflare_embed)
         img_written = False
         site_data = DATA   # data JSON to upload; replaced by the renamed copy when IMG_KEY is set
         key = os.environ.get("IMG_KEY")
@@ -644,10 +678,14 @@ def scan(args, remote=None):
                 os.umask(old_mask)
         else:
             img_written = remote.push_dir(GALLERY / "img", "img/", only_changed=True) > 0
+        data_changed = False
         for name in (*SITE_JSON, "pending"):
             target = site_data / f"{name}.json"
             if target.exists():
-                remote.put(f"data/{name}.json", target.read_bytes(), "application/json")
+                payload = target.read_bytes()
+                # The site learns which data is current from its deploy, so new data needs a new deploy.
+                data_changed = data_changed or (name != "pending" and remote.get(f"data/{name}.json") != payload)
+                remote.put(f"data/{name}.json", payload, "application/json")
         if site_data != DATA:
             shutil.rmtree(site_data.parent, ignore_errors=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -664,13 +702,15 @@ def scan(args, remote=None):
         usage(remote)
         _status(remote, "done", "done", steps, steps, started, counts)
         output = os.environ.get("GITHUB_OUTPUT")
-        publish = img_written or changed
+        publish = img_written or changed or data_changed
         if output:
             with open(output, "a", encoding="utf-8") as file:
                 file.write(f"publish={'true' if publish else 'false'}\n")
         completed = [key for key in recorded if any(row.get("key") == key for rows in statuses.values() for row in rows)]
         to_delete = deleted_images + deleted_reviews + completed
         to_delete.extend(corrections_merged)
+        if rebuild:
+            to_delete.append(REBUILD)
         remote.delete(to_delete)
         _safe_print(f"scan complete: new={counts['new']} duplicates={counts['duplicates']} faces={counts['faces']} published={counts['published']}")
         return 0

@@ -4,6 +4,7 @@ import { loadData, clearSavedData } from './datacache.js';
 import { loadMyVotes, loadProgress, watchProgress } from './votes.js';
 import { API, DEMO } from './config.js';
 import { staffKey } from './util.js';
+import { commonTags } from './tags.js';
 
 export const store = {
   photos: [], people: [], graph: { nodes: [], edges: [] }, questions: [],
@@ -16,7 +17,7 @@ const subs = new Set();
 export const onChange = (fn) => { subs.add(fn); return () => subs.delete(fn); };
 export const emit = () => subs.forEach((f) => f());
 
-const REVIEW = location.hostname === '127.0.0.1' || DEMO; // local review server and public demo: static data/ files, no sign-in
+export const REVIEW = location.hostname === '127.0.0.1' || DEMO; // local review server and public demo: static data/ files, no sign-in
 
 // Signed in: GET /api/data/<name> with the bearer token. Review server: data/<name>.json.
 async function get(name, required) {
@@ -56,7 +57,7 @@ function index() {
   s.scenes = [...sc.values()].sort((a, b) => b.count - a.count);
   const fromQs = s.questions.filter((q) => q.type === 'scene').flatMap((q) => q.all || []);
   s.sceneIds = [...new Set([...s.scenes.map((e) => e.id), ...fromQs])].sort();
-  s.tags = [...tg].map(([t, n]) => ({ t, n })).sort((a, b) => b.n - a.n || a.t.localeCompare(b.t));
+  s.tags = commonTags(tg);
   s.dates = dt;
   s.list = s.photos;
 }
@@ -188,9 +189,17 @@ async function startLive() {
 // New listeners and settled questions for each signed-in user.
 onUser((user) => {
   stopLive();
-  loading = null;
+  // The static files of the demo and review server do not depend on who is signed in; reloading would reset the list.
+  if (!REVIEW) { loading = null; vectors = null; }
   if (!user) clearSavedData(); // also covers a session that ended without the Sign out button
 });
+
+// Photo vectors for search by meaning, asked for on the first search only. null when there is no file.
+let vectors = null;
+export const loadVectors = () => (vectors ||= get('vectors', false).then((file) => {
+  if (!file) vectors = null; // one failed request must not switch it off until a reload
+  return file;
+}));
 
 let loading = null;
 const DATA = ['photos', 'people', 'graph', 'questions'];
@@ -230,6 +239,7 @@ async function doLoad() {
 
 export function load(force = false) {
   if (!loading || force) {
+    if (force) vectors = null;
     loading = doLoad().then((s) => {
       startLive();
       return s;

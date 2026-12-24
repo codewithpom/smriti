@@ -2,7 +2,7 @@ import { requireApproved, errorResponse } from '../../_shared/auth.js';
 import { dataVersions } from '../../_shared/datafiles.js';
 import { storage } from '../../_shared/store.js';
 
-const ALLOWED = new Set(['photos', 'people', 'graph', 'questions', 'clusters']);
+const ALLOWED = new Set(['photos', 'people', 'graph', 'questions', 'clusters', 'vectors']);
 const WEEK = 7 * 24 * 60 * 60;
 
 // Cloudflare keeps one copy of each version near the visitors, so storage is read about once per version.
