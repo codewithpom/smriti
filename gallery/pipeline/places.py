@@ -107,6 +107,14 @@ def suggest_scenes(photos, desc):
     return {"fill": fill, "ask": ask}
 
 
+def settled_scenes(photos, desc):
+    """Photos whose place needs no question: the description fills a default label or agrees with a real one."""
+    fill = suggest_scenes(photos, desc)["fill"]
+    agrees = {p["id"] for p in photos if (desc.get(p["id"]) or {}).get("src") == "antigravity"
+              and scene_for(desc[p["id"]]) == p.get("scene")}
+    return set(fill) | agrees
+
+
 def printed_position(text_lines):
     """(lat, lon) stamped on the photo by a camera app, or None."""
     match = POSITION.search(" ".join(text_lines or []))

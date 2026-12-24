@@ -78,6 +78,7 @@ def main():
         photos.append(photo)
     # A description replaces a label that was only a default; where it disagrees with a real one, people decide.
     scene_hint = places.suggest_scenes(photos, described)
+    scene_known = places.settled_scenes(photos, described)
     for photo in photos:
         photo["scene"] = scene_hint["fill"].get(photo["id"], photo["scene"])
     by_id = {p["id"]: p for p in photos}
@@ -161,6 +162,8 @@ def main():
     for p in photos:
         t = tags.get(p["id"])
         if p["scene_confirmed"]:
+            continue
+        if p["id"] in scene_known:
             continue
         reason, prio = None, 0
         if t and t.get("scene") != p["folder_scene"] and t.get("confidence", 0) >= 0.5:

@@ -67,17 +67,28 @@ class BuildDescriptionsTest(unittest.TestCase):
                          places={"version": 1, "photos": {"p1": where, "p2": where}})
         self.assertEqual((list(got), got["p1"]["place"]), (["p1"], "City Museum"))
 
-    def test_scene_questions_offer_only_real_places(self):
+    def scene_questions(self, scene, tag, row=None):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
             s = {"version": 1, "photos": {}}
-            descriptions.merge(s, {"p1": {**ROW, "place": "classroom"}}, "antigravity", "g")
-            (data / "catalog.json").write_text(json.dumps([{**entry("p1"), "scene": "uploads"}]), encoding="utf-8")
-            (data / "descriptions.json").write_text(json.dumps(s), encoding="utf-8")
+            if row:
+                descriptions.merge(s, {"p1": row}, "antigravity", "g")
+            for name, value in {"catalog": [{**entry("p1"), "scene": scene}], "descriptions": s, "tags_shard_a": {"p1": tag}}.items():
+                (data / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
             with patch.object(build, "DATA", data):
                 build.main()
             questions = json.loads((data / "questions.json").read_text(encoding="utf-8"))
-        self.assertEqual([q["options"] for q in questions if q["type"] == "scene"], [["classroom"]])
+        return [q["options"] for q in questions if q["type"] == "scene"]
+
+    def test_scene_questions_offer_only_real_places(self):
+        self.assertEqual(self.scene_questions("uploads", {"scene": "classroom", "confidence": 0.9}), [["classroom"]])
+
+    def test_a_place_the_description_settles_is_not_asked(self):
+        unsure = {"scene": "library", "confidence": 0.3}
+        self.assertEqual(self.scene_questions("outdoor-other", unsure, {**ROW, "place": "classroom"}), [])
+        self.assertEqual(self.scene_questions("classroom", unsure, {**ROW, "place": "classroom"}), [])
+        self.assertEqual(self.scene_questions("library", unsure, {**ROW, "place": "classroom"}), [["library", "classroom"]])   # they disagree
+        self.assertEqual(len(self.scene_questions("classroom", unsure)), 1)   # nobody has described it
 
     def test_the_new_files_travel_with_the_private_state(self):
         for name in ("descriptions.json", "events.json", "places.json", "vectors.json"):
