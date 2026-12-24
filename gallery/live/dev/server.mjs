@@ -2,6 +2,7 @@
 //   node gallery/live/dev/server.mjs [port]      then open http://localhost:8790/?as=ua#/games
 // ?as= takes ua ub uc ud ue uf ug uh (students) or adm (an admin). Each browser tab keeps its own login.
 // Set FAKE_SFU=1 to switch the pretend voice server on (signalling only, no sound).
+// Set the four voice secrets of the Worker (SFU_APP_ID and so on) in the environment to try real voice.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, normalize, resolve, sep } from 'node:path';
@@ -23,7 +24,10 @@ const students = (Array.isArray(people) ? people : people.people).filter((person
 const USERS = Object.fromEntries(['ua', 'ub', 'uc', 'ud', 'ue', 'uf', 'ug', 'uh'].map((uid, i) => [uid, { uid, pid: students[i]?.id ?? `S${1001 + i}` }]));
 USERS.adm = { uid: 'adm', pid: '', label: 'boss', admin: true };
 
-const w = await world(process.env.FAKE_SFU ? { ...VOICE_ENV, fetch: fakeCloudflare().fetch } : {});
+const { SFU_APP_ID, SFU_APP_SECRET, TURN_KEY_ID, TURN_KEY_TOKEN } = process.env;
+const realVoice = { SFU_APP_ID, SFU_APP_SECRET, TURN_KEY_ID, TURN_KEY_TOKEN };
+const fakeVoice = () => ({ ...VOICE_ENV, fetch: fakeCloudflare().fetch });
+const w = await world(process.env.FAKE_SFU ? fakeVoice() : SFU_APP_ID ? realVoice : {});
 const sockets = new Map(); // id -> {conn, res, sent}
 let nextSocket = 1;
 
