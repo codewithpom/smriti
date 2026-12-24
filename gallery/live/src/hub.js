@@ -1,5 +1,6 @@
 // The one shared object: chat, coins, the lobby, invites and the leaderboard. Contract: ../CONTRACT.md
 import { GAMES } from './games/index.js';
+import { createVoiceRoom } from './voice-room.js';
 
 const REWARD = { review: 5, upload: 20, win: 25, draw: 10 };
 // Paid awards per person, kind and UTC day.
@@ -8,7 +9,17 @@ const HISTORY = 50;
 const KEPT = 500;
 const KEPT_GAMES = 500;
 const PAGE = 30;
-const OVERS = [1, 2, 5];
+// What each game can be set up with. A game that is not listed takes no options.
+const OPTIONS = {
+  handcricket: {
+    overs: { values: [1, 2, 5, 10], standard: 2 },
+    wickets: { values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], standard: 3 },
+  },
+  uno: {
+    stack: { values: [false, true], standard: false },
+    rounds: { values: [1, 2, 3], standard: 1 },
+  },
+};
 const RATE_COUNT = 5;
 const RATE_MS = 10000;
 const STALE_MS = 60 * 60 * 1000;
@@ -16,6 +27,11 @@ const STALE_MS = 60 * 60 * 1000;
 const STUCK_MS = 24 * 60 * 60 * 1000;
 const MAX_TEXT = 500;
 const MAX_MESSAGE = 4096;
+// Call set-up text is large, so these few messages may be longer.
+const MAX_CALL_MESSAGE = 65536;
+const CALL_MESSAGES = /"t"\s*:\s*"voice\.(publish|answer|signal)"/;
+const CALL_TYPES = new Set(['voice.publish', 'voice.answer', 'voice.signal']);
+const MAX_VOICE = 30;
 const MAX_KEYS = 100;
 const MAX_INVITES = 50;
 const MAX_MUTE_MINUTES = 60 * 24 * 365;
@@ -40,12 +56,16 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS history_at ON history (at)',
 ];
 
-// Returns the message object, or null for anything that is not a small JSON object with a string `t`.
+// Returns the message object, or null for anything that is not a small enough JSON object with a string `t`.
 export function readMessage(message) {
-  if (typeof message !== 'string' || message.length > MAX_MESSAGE) return null;
+  if (typeof message !== 'string' || message.length > MAX_CALL_MESSAGE) return null;
+  // A long message is only parsed when it says it carries call set-up text.
+  const long = message.length > MAX_MESSAGE;
+  if (long && !CALL_MESSAGES.test(message)) return null;
   try {
     const value = JSON.parse(message);
     if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.t !== 'string') return null;
+    if (long && !CALL_TYPES.has(value.t)) return null;
     return value;
   } catch {
     return null;
@@ -89,13 +109,20 @@ export function autoPong(ctx) {
 const asPlayer = ({ uid, pid, label, team }) => ({ uid, pid, label, ...(team === undefined ? {} : { team }) });
 const reply = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
 
-// Hand cricket takes {overs}; no other game has options. Returns null for anything else.
+// The full options with the defaults filled in, or null for an unknown key or value.
 function tableOptions(game, options) {
-  if (game !== 'handcricket') return options === undefined ? {} : null;
-  if (options === undefined) return { overs: 2 };
-  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some((key) => key !== 'overs')) return null;
-  const overs = options.overs === undefined ? 2 : options.overs;
-  return OVERS.includes(overs) ? { overs } : null;
+  const rules = OPTIONS[game];
+  if (!rules) return options === undefined ? {} : null;
+  if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) return null;
+  const given = options ?? {};
+  if (Object.keys(given).some((key) => !Object.hasOwn(rules, key))) return null;
+  const complete = {};
+  for (const [key, { values, standard }] of Object.entries(rules)) {
+    const value = given[key] === undefined ? standard : given[key];
+    if (!values.includes(value)) return null;
+    complete[key] = value;
+  }
+  return complete;
 }
 
 function newTableId() {
@@ -108,6 +135,15 @@ export class Hub {
     this.ctx = ctx;
     this.env = env;
     for (const statement of SCHEMA) this.sql(statement);
+    // The common voice room. Nothing about it is stored.
+    this.voiceRoom = createVoiceRoom({
+      env,
+      max: MAX_VOICE,
+      sockets: (closing) => this.sockets(closing),
+      send,
+      maySpeak: (user) => !this.isMuted(user.uid),
+      startMuted: true,
+    });
     autoPong(ctx);
   }
 
@@ -132,6 +168,7 @@ export class Hub {
     if (pathname === '/award') return this.awardRequest(body);
     if (pathname === '/table-update') return this.tableUpdate(body);
     if (pathname === '/result') return this.result(body);
+    if (pathname === '/rematch') return this.rematch(body);
     return reply({ ok: false, error: 'not_found' }, 404);
   }
 
@@ -147,6 +184,14 @@ export class Hub {
     // The new socket already has the list in its hello.
     if (arrived) this.broadcastOnline(server);
     return this.upgrade(client);
+  }
+
+  // Every open socket with its user, leaving out the closing one.
+  sockets(closing) {
+    return this.ctx.getWebSockets()
+      .filter((ws) => ws !== closing)
+      .map((ws) => ({ ws, user: ws.deserializeAttachment() }))
+      .filter(({ user }) => user && !user.gone);
   }
 
   // Distinct pids with an open hub socket. Read from the sockets, so it survives hibernation.
@@ -196,6 +241,7 @@ export class Hub {
       tables: this.visible(tables, user, invited),
       invites,
       online: this.online(),
+      voice: { on: Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET), peers: this.voiceRoom.peers() },
     };
     if (user.admin) hello.reports = this.reports();
     return hello;
@@ -279,33 +325,38 @@ export class Hub {
       case 'coins.board': return this.coinsBoard(ws);
       case 'history': return this.history(ws, user, input);
       case 'history.get': return this.historyRow(ws, user, input);
-      default: return 'bad_message';
+      case 'voice.kick':
+      case 'voice.silence': return this.moderateVoice(user, input);
+      default: return this.voiceRoom.owns(input.t) ? this.voiceRoom.handle(ws, user, input) : 'bad_message';
     }
   }
 
-  webSocketClose(ws) {
+  async webSocketClose(ws) {
     try {
       ws.close(1000);
     } catch {
       // Already closed.
     }
+    // Leaves voice first: that changes the attachment read below.
+    const leaving = this.voiceRoom.left(ws);
     // The runtime may still list a closing socket, so it is marked. The mark also makes an error followed by a close count once.
     const user = ws.deserializeAttachment();
-    if (!user || user.gone) return;
-    ws.serializeAttachment({ ...user, gone: true });
-    if (user.pid && !this.online().includes(user.pid)) this.broadcastOnline(ws);
+    if (user && !user.gone) {
+      ws.serializeAttachment({ ...user, gone: true });
+      if (user.pid && !this.online().includes(user.pid)) this.broadcastOnline(ws);
+    }
+    await leaving;
   }
 
-  webSocketError(ws) {
-    this.webSocketClose(ws);
+  async webSocketError(ws) {
+    await this.webSocketClose(ws);
   }
 
   chat(user, input) {
     const text = typeof input.text === 'string' ? input.text.trim() : '';
     if (!text || text.length > MAX_TEXT) return 'bad_message';
     const now = Date.now();
-    const [mute] = this.sql('SELECT until FROM mutes WHERE uid = ?', user.uid);
-    if (mute && mute.until > now) return 'muted';
+    if (this.isMuted(user.uid)) return 'muted';
     // Only the newest ids are read, so the cost does not grow with the history.
     const [recent] = this.sql('SELECT COUNT(*) AS n FROM messages WHERE id > (SELECT COALESCE(MAX(id), 0) - 200 FROM messages) AND uid = ? AND at > ?', user.uid, now - RATE_MS);
     if (recent.n >= RATE_COUNT) return 'rate_limited';
@@ -345,6 +396,17 @@ export class Hub {
     this.sendReports();
   }
 
+  isMuted(uid) {
+    const [mute] = this.sql('SELECT until FROM mutes WHERE uid = ?', uid);
+    return Boolean(mute && mute.until > Date.now());
+  }
+
+  moderateVoice(user, { t, uid }) {
+    if (!user.admin) return 'not_admin';
+    if (typeof uid !== 'string' || !UID.test(uid)) return 'bad_message';
+    return t === 'voice.kick' ? this.voiceRoom.kick(uid) : this.voiceRoom.silence(uid);
+  }
+
   mute(user, input) {
     if (!user.admin) return 'not_admin';
     const { uid, minutes } = input;
@@ -356,6 +418,8 @@ export class Hub {
     }
     const until = Date.now() + Math.round(minutes * 60000);
     this.sql('INSERT INTO mutes (uid, until) VALUES (?, ?) ON CONFLICT (uid) DO UPDATE SET until = excluded.until', uid, until);
+    // A chat mute also stops them speaking in the common room.
+    return this.voiceRoom.silence(uid);
   }
 
   table(id) {
@@ -378,22 +442,42 @@ export class Hub {
     if (Object.keys(options).length) entry.options = options;
     // Listed before the first await, so a second request cannot slip past the limit.
     this.sql('INSERT INTO lobby (id, data) VALUES (?, ?)', id, JSON.stringify(entry));
+    if (!await this.createTable({ id, game, seats, private: input.private, host, options })) return 'bad_message';
+    this.broadcastTables();
+    send(ws, { t: 'table.new', id });
+  }
+
+  // Sets up the listed table's object. A table that could not be set up is taken off the list again.
+  async createTable(setup) {
     let created = false;
     try {
-      const response = await this.table(id).fetch('https://live/init', {
-        method: 'POST',
-        body: JSON.stringify({ id, game, seats, private: input.private, host, options }),
-      });
+      const response = await this.table(setup.id).fetch('https://live/init', { method: 'POST', body: JSON.stringify(setup) });
       created = response.ok;
     } catch {
       created = false;
     }
-    if (!created) {
-      this.forget(id);
-      return 'bad_message';
+    if (!created) this.forget(setup.id);
+    return created;
+  }
+
+  // The voters of a finished table play again: a new table that is already running.
+  async rematch(body) {
+    const { game, host, players, options, invited } = body ?? {};
+    if (!Object.hasOwn(GAMES, game) || !host?.uid || !Array.isArray(players) || !Array.isArray(invited)) {
+      return reply({ ok: false, error: 'bad_message' }, 400);
+    }
+    const id = newTableId();
+    const setup = { id, game, seats: players.length, private: Boolean(body.private), host: asPlayer({ ...host, team: undefined }) };
+    const entry = { ...setup, players: players.map(asPlayer), status: 'playing', at: Date.now() };
+    if (options && Object.keys(options).length) entry.options = options;
+    this.sql('INSERT INTO lobby (id, data) VALUES (?, ?)', id, JSON.stringify(entry));
+    // Guests keep seeing a private table; `cleared` so they are not asked again.
+    for (const pid of invited) this.sql('INSERT INTO invites (table_id, pid, sender, cleared) VALUES (?, ?, ?, 1)', id, pid, JSON.stringify(setup.host));
+    if (!await this.createTable({ ...setup, options, players: entry.players, invited, start: true })) {
+      return reply({ ok: false, error: 'unavailable' }, 502);
     }
     this.broadcastTables();
-    send(ws, { t: 'table.new', id });
+    return reply({ ok: true, id });
   }
 
   async invite(user, input) {

@@ -116,7 +116,7 @@ test('108 cards at every step of random games with every option', () => {
   for (const stack of [false, true]) for (const rounds of [1, 2, 3]) for (const seats of [2, 3, 6]) {
     const random = rngFrom(seats * 31 + rounds + (stack ? 100 : 0));
     let s = uno.create(seats, random, { stack, rounds });
-    for (let i = 0; i < 9000 && !uno.result(s); i++) {
+    for (let i = 0; i < 30000 && !uno.result(s); i++) {
       for (let seat = 0; seat < seats; seat++) for (const move of [{ say: true }, { catch: true }]) {
         if (random() < 0.3 && uno.anytime(s, seat, move)) s = uno.move(s, seat, move, random).state;
       }

@@ -1,6 +1,6 @@
 // Match history (#/games/history[/<id>]), plus the game art and small widgets shared with the lobby.
 import { hub, playerName } from '../live.js';
-import { el } from '../util.js';
+import { el, plural } from '../util.js';
 import { avatar, muted, setMuted, sound, sticker } from '../games/fx.js';
 
 // Original drawings, constant strings only: nothing from the network or a user ever reaches innerHTML.
@@ -58,6 +58,24 @@ const reasonText = (reason) => (reason ? String(reason).replace(/_/g, ' ') : '')
 const when = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const overs = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
 const teamClass = (player) => (player?.team === 0 || player?.team === 1 ? `team-${player.team}` : '');
+
+function ordinal(n) {
+  if (n % 100 >= 11 && n % 100 <= 13) return `${n}th`;
+  return `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'}`;
+}
+
+// Old records have no `wickets`, so they show only the overs.
+function optionsText(row, details) {
+  if (row.game === 'handcricket') {
+    return [details.overs ? plural(details.overs, 'over') : '', details.wickets ? plural(details.wickets, 'wicket') : '']
+      .filter(Boolean).join(', ');
+  }
+  if (row.game === 'uno' && details.options) {
+    const { stack, rounds } = details.options;
+    return [stack ? 'stacking' : '', rounds > 1 ? `first to ${rounds} rounds` : ''].filter(Boolean).join(', ');
+  }
+  return '';
+}
 
 function winnersLine(row) {
   if (row.draw) return 'Draw';
@@ -191,6 +209,7 @@ function detail(host, id) {
       el('div', {},
         el('h2', { text: winnersLine(row) }),
         row.summary ? el('p', { text: row.summary }) : null,
+        optionsText(row, details) ? el('p', { class: 'lb-small', text: optionsText(row, details) }) : null,
         el('p', { class: 'lb-small', text: [gameName(row.game), reasonText(row.reason), when(row.at), row.ranked ? '' : 'unranked'].filter(Boolean).join(' · ') })),
       sticker(row.draw ? 'bro' : 'gg')),
     faces(row, 48));
@@ -250,6 +269,17 @@ function ball(entry) {
   return el('span', { class: `lb-ball ${tone}`.trim(), text: entry.out ? 'W' : String(entry.bat) });
 }
 
+// A batter who came back has a row of their own; from the second row on the name says so.
+function battingRows(batting, nameOf) {
+  const times = new Map();
+  return batting.map((b) => {
+    const count = (times.get(b.seat) || 0) + 1;
+    times.set(b.seat, count);
+    const name = count > 1 ? `${nameOf(b.seat)} (${ordinal(count)} time)` : nameOf(b.seat);
+    return [name, b.runs, b.balls, b.fours, b.sixes, b.out ? 'out' : 'not out'];
+  });
+}
+
 function scorecard(row, details) {
   const card = details.card;
   const nameOf = (seat) => (row.players[seat] ? playerName(row.players[seat]) : `Seat ${seat + 1}`);
@@ -267,7 +297,7 @@ function scorecard(row, details) {
         el('span', { text: TEAM_NAMES[innings.team] || `Innings ${index + 1}` }),
         el('b', { text: `${innings.runs}/${innings.wickets}` }),
         el('span', { class: 'lb-small', text: `${overs(innings.balls)} ov` })),
-      table('Batting', ['Batter', 'R', 'B', '4s', '6s', ''], (innings.batting || []).map((b) => [nameOf(b.seat), b.runs, b.balls, b.fours, b.sixes, b.out ? 'out' : 'not out'])),
+      table('Batting', ['Batter', 'R', 'B', '4s', '6s', ''], battingRows(innings.batting || [], nameOf)),
       table('Bowling', ['Bowler', 'O', 'R', 'W'], (innings.bowling || []).map((b) => [nameOf(b.seat), overs(b.balls), b.runs, b.wickets])),
       balls.length ? el('div', { class: 'lb-balls', 'aria-label': 'Ball by ball' }, balls.map(ball)) : null,
       innings.fow?.length ? el('p', { class: 'lb-small', text: `Wickets: ${innings.fow.map((f) => `${f.score}/${f.wicket} ${nameOf(f.seat)} (${overs(f.balls)})`).join(', ')}` }) : null));
@@ -286,10 +316,12 @@ const MOVE_LINES = {
     if (entry.c?.length) return `${rolled}, captured ${entry.c.map(nameOf).join(' & ')}`;
     return entry.t == null ? rolled : `${rolled}, moved a token`;
   },
-  uno(entry, nameOf) {
+  uno(entry, nameOf, round) {
     const name = nameOf(entry.s);
+    if (entry.a === 'round') return `${name} won round ${round}`;
     if (entry.a === 'draw') return `${name} drew ${entry.n} ${entry.n === 1 ? 'card' : 'cards'}`;
     if (entry.a === 'pass') return `${name} passed`;
+    if (entry.a !== 'play' || !entry.card) return '';
     const { c, v } = entry.card;
     if (c !== 'w') return `${name} played ${COLOUR_NAMES[c]} ${CARD_NAMES[v] || v}`;
     return `${name} played Wild${v === '+4' ? ' +4' : ''}, chose ${COLOUR_NAMES[entry.color]}`;
@@ -308,9 +340,14 @@ const MOVE_LINES = {
 function moveLog(row, details) {
   if (!details.log?.length) return [el('p', { class: 'lb-empty', text: 'No move log for this match.' })];
   const nameOf = (seat) => (row.players[seat] ? playerName(row.players[seat]) : `Seat ${seat + 1}`);
+  let rounds = 0;
+  const lines = details.log.map((entry) => {
+    if (entry.a === 'round') rounds += 1;
+    return MOVE_LINES[row.game](entry, nameOf, rounds);
+  }).filter(Boolean);
   return [
     el('h2', { text: 'Moves' }),
     el('ol', { class: 'lb-moves', tabindex: '0', 'aria-label': 'Moves' },
-      details.log.map((entry) => el('li', { text: MOVE_LINES[row.game](entry, nameOf) }))),
+      lines.map((text) => el('li', { text }))),
   ];
 }

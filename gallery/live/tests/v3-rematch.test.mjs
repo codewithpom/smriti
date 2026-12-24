@@ -92,3 +92,22 @@ test('a finished table stored before this version can still offer a rematch', as
   await b.say({ t: 'rematch' });
   assert.ok(a.ws.last('rematch').id);
 });
+
+test('only people who are there count, and a voter who comes back is counted', async () => {
+  const { w, id, seats: [a, b, c] } = await finished('ludo', [A, B, C]);
+  const { data } = w.table(id);
+  Object.assign(data, { status: 'finished', deadline: null, result: { winners: [0], draw: false, reason: 'win' }, cleanupAt: Date.now() + 1e6 });
+  await a.say({ t: 'rematch' });
+  await b.say({ t: 'rematch' });
+  await w.drop(b);
+  await w.drop(c);
+  assert.equal(data.rematchId, null); // one voter alone does not start a game
+  const back = await w.join(w.table(id), B);
+  await w.settle();
+  const next = a.ws.last('rematch').id;
+  assert.equal(back.ws.last('rematch').id, next);
+  const late = await w.join(w.table(id), B);
+  assert.equal(late.ws.last('rematch').id, next);
+  const watcher = await w.join(w.table(id), C);
+  assert.equal(watcher.ws.last('rematch'), undefined);
+});

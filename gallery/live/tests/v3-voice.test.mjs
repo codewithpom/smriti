@@ -179,7 +179,7 @@ test('common room: join muted, everyone sees it, 30 at most, nothing stored', as
   assert.equal(b.ws.last('error').code, 'voice_full');
   await w.drop(a);
   assert.equal(peer(b, 'ua'), undefined);
-  assert.equal(w.hub().ctxForTest.writes, writes);
+  assert.equal(w.hub().ctxForTest.writes, writes + 30); // one player row per new visitor, nothing for voice
 });
 
 test('common room: admins can silence and remove; a chat mute stops speaking', async () => {

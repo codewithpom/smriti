@@ -15,3 +15,7 @@ class_name = "Table"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Hub", "Table"]
+
+# Voice through Cloudflare Realtime. Set these as secrets (`wrangler secret put <NAME>`), never in this file:
+# SFU_APP_ID and SFU_APP_SECRET (without them: direct calls at tables, no common room),
+# TURN_KEY_ID and TURN_KEY_TOKEN (without them: STUN only).
