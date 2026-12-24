@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import events as e
 
@@ -75,6 +76,11 @@ class EventsTest(unittest.TestCase):
     def test_garbage_reply_keeps_the_group_as_unsure(self):
         got = e.apply_reply(["p1", "p2"], "sorry")
         self.assertEqual([(g["photos"], g["sure"]) for g in got], [(["p1", "p2"], False)])
+
+    def test_a_used_up_quota_is_named_and_never_read_as_a_reply(self):
+        spent = e.subprocess.CompletedProcess([], 1, "", "AGY_ERROR: RESOURCE_EXHAUSTED")
+        with patch.object(e.subprocess, "run", return_value=spent), self.assertRaises(e.QuotaReached):
+            e.run_agy([], ".", 1)
 
     def test_a_failed_review_keeps_the_names_already_found(self):
         def quota(*args, **kwargs):

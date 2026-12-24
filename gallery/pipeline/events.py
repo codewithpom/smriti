@@ -267,9 +267,17 @@ def command(prompt, model=MODEL):
             "--print-timeout", "160s"]
 
 
+class QuotaReached(Exception):
+    """Antigravity has no requests left for now; the run can be repeated later."""
+
+
 def run_agy(cmd, cwd, timeout):
-    return subprocess.run(cmd, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, capture_output=True,
-                          encoding="utf-8", errors="replace", check=True).stdout
+    done = subprocess.run(cmd, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, capture_output=True,
+                          encoding="utf-8", errors="replace")
+    if "RESOURCE_EXHAUSTED" in done.stdout + done.stderr:
+        raise QuotaReached
+    done.check_returncode()
+    return done.stdout
 
 
 def _ask(ids, desc, folder, runner, model, dates):
@@ -342,6 +350,7 @@ def review(groups, desc, folder, runner=run_agy, cache_path=None, model=MODEL, d
                 _save_json(cache_path, cache)
     if errors:
         print("review errors:", dict(errors))
+        print("run this again later: finished groups are kept")
     out = []
     for n, g in enumerate(groups):
         if n in keys and keys[n] not in cache:
