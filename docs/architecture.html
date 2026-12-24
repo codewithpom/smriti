@@ -37,7 +37,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20p
 <p>Four places do the work: the phone, Cloudflare, Google and GitHub. Pick a job to see its path.</p></header>
 <section>
 <div class="pick" id="pick" role="group" aria-label="Choose a job"></div>
-<div class="scroll"><svg id="map" viewBox="0 0 1210 715" role="img" aria-label="Map of the phone, Cloudflare, Google and GitHub parts of Smriti, with labelled arrows between them"></svg></div>
+<div class="scroll"><svg id="map" viewBox="0 0 1210 811" role="img" aria-label="Map of the phone, Cloudflare, Google and GitHub parts of Smriti, with labelled arrows between them"></svg></div>
 <ol id="steps" aria-live="polite"></ol>
 </section>
 <section class="alt"><h2>What a scan does</h2>
@@ -65,24 +65,25 @@ const defs=id=>`<defs><marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" m
 const edge=(m,id,d,t,x,y,a='middle',c='',both='')=>`<g class="e ${c}" data-e="${id}"><path class="edge ${c.includes('dash')?'new':''}" d="${d}" marker-end="url(#${m})" ${both?`marker-start="url(#${m})"`:''}/>${t?`<text x="${x}" y="${y}" text-anchor="${a}">${t}</text>`:''}</g>`;
 const m='a';
 map.innerHTML=defs(m)+
-zone(20,80,230,430,'Phone or laptop')+zone(430,80,280,430,'Cloudflare')+zone(930,80,270,430,'Google')+zone(430,580,770,125,'GitHub Actions')+
+zone(20,80,230,526,'Phone or laptop')+zone(430,80,280,526,'Cloudflare')+zone(930,80,270,526,'Google')+zone(430,676,770,125,'GitHub Actions')+
 edge(m,'login','M210 262V56H1065V130','signs in with Google',570,48)+
 edge(m,'site','M230 282H300V162H445','pages, photos',345,152,'middle')+
-edge(m,'ask','M230 302H445','asks with login',340,322)+
+edge(m,'ask','M230 302H445','asks with login',360,295)+
+edge(m,'sound','M230 326H395V548H445','live voice',385,440,'end','','1')+edge(m,'setup','M570 484V516','sets up calls',580,505,'start','in')+
 edge(m,'votes','M100 262V228H905V285H945','votes, live updates',570,220,'middle','in')+
 edge(m,'save','M135 342V420','keeps a copy',145,386,'start','in','1')+
 edge(m,'check','M695 282H800V162H945','checks login',862,152)+
 edge(m,'appr','M695 302H945','approved? votes',860,322)+
 edge(m,'store','M695 324H770V452H945','reads, stores',850,442,'middle','','1')+
 edge(m,'live','M570 344V420','after login check',580,386,'start','in')+
-edge(m,'start','M695 337H735V620','starts a scan',745,500,'start')+
-edge(m,'pub','M765 620V556H415V178H445','publishes the site',570,574,'middle')+
-edge(m,'io','M865 620V556H1105V484','photos in, results out',985,574,'middle','','1')+
-edge(m,'cron','M625 660H705','')+edge(m,'fb','M1000 660H925','')+
+edge(m,'start','M695 337H735V716','starts a scan',745,500,'start')+
+edge(m,'pub','M765 716V652H415V178H445','publishes the site',570,670,'middle')+
+edge(m,'io','M865 716V652H1105V484','photos in, results out',985,670,'middle','','1')+
+edge(m,'cron','M625 756H705','')+edge(m,'fb','M1000 756H925','')+
 box('app',40,262,190,80,'Smriti','in the browser')+box('saved',40,420,190,64,'Saved copy','until sign-out or a block')+
-box('static',445,130,250,64,'Pages','site files and photos')+box('fn',445,262,250,82,'Functions','login checks, data copies')+box('livew',445,420,250,64,'Live Worker','chat, games, coins')+
+box('static',445,130,250,64,'Pages','site files and photos')+box('fn',445,262,250,82,'Functions','login checks, data copies')+box('livew',445,420,250,64,'Live Worker','chat, games, coins')+box('voice',445,516,250,64,'Voice server','passes sound between people')+
 box('auth',945,130,240,64,'Firebase Auth','Google sign-in')+box('fs',945,262,240,82,'Firestore','approvals, votes, progress')+box('gcs',945,420,240,64,'Private storage','originals, people data')+
-box('timer',450,632,175,58,'Daily timer','03:17 UTC')+box('scanb',705,620,220,76,'Scan','find faces, build, publish')+box('fbb',1000,632,180,58,'Facebook page','needs cookies in Admin');
+box('timer',450,728,175,58,'Daily timer','03:17 UTC')+box('scanb',705,716,220,76,'Scan','find faces, build, publish')+box('fbb',1000,728,180,58,'Facebook page','needs cookies in Admin');
 
 const jobs=[
 ['Open the site','app static fn auth fs gcs','login site ask check appr store',['The page and photos load from Cloudflare.','The person signs in with Google.','A Function checks the login, then asks Firestore if they are approved.','The Function sends the names and people data from the copy Cloudflare keeps. It reads private storage only when a version is new there.']],
@@ -90,6 +91,7 @@ const jobs=[
 ['Upload a photo','app fn auth fs gcs scanb static livew','ask check appr store start io pub live',['A Function checks the person, the file type and the size, then stores the photo as pending.','It starts a scan, which adds the photo and finds the faces.','An admin approves or rejects it.','The next scan publishes it, and the uploader earns coins.']],
 ['Answer a review','app fn fs gcs scanb static livew','votes ask appr store start io pub live',['The vote goes straight to Firestore.','A Function counts the votes and marks the question settled once enough people agree.','Open pages hide the question at once, and voters earn coins.','The correction is saved, and a scan rebuilds the site. These scans run at most once every 3 hours.']],
 ['Chat or play','app fn auth fs livew','ask check appr live',['A Function checks the login and approval, then connects the page to the Live Worker.','One shared room holds chat, invites, coins and the leaderboard.','Each game gets its own table, which runs the rules, turns and timers.','Idle rooms sleep, so they cost nothing.']],
+['Talk by voice','app fn auth fs livew voice','ask check appr live setup sound',['A Function checks the login and approval, then connects the page to the Live Worker.','The Live Worker sets up the call. It keeps the voice keys, so they never reach a browser.','Each phone sends its sound once. The voice server passes it on to everyone else in the room.','Nothing is recorded. Anyone approved can join the common voice room, and they start muted.']],
 ['Daily scan','timer scanb fbb gcs static','cron fb io pub',['The timer starts the scan, often a few hours late.','It checks the Facebook page first, if cookies are saved in Admin.','Nothing new: it stops there.','Otherwise it finds faces, rebuilds the data and publishes the site.']]];
 const show=i=>{const[,n,e,s]=jobs[i];n_(n,'n');n_(e,'e');steps.innerHTML=s.map(t=>`<li>${t}</li>`).join('');[...pick.children].forEach((b,k)=>b.setAttribute('aria-pressed',k===i))};
 const n_=(list,k)=>map.querySelectorAll(`[data-${k}]`).forEach(g=>g.classList.toggle('on',list.split(' ').includes(g.dataset[k])));

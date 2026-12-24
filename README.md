@@ -55,10 +55,10 @@ On `127.0.0.1` the app skips sign-in and reads the static files. Review answers 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/architecture-map-dark.png">
-  <img src="docs/img/architecture-map-light.png" alt="Map of Smriti: the browser, Cloudflare, Google and GitHub Actions, with arrows for sign-in, pages, data, votes and scans. The path for opening the site is in red.">
+  <img src="docs/img/architecture-map-light.png" alt="Map of Smriti: the browser, Cloudflare, Google and GitHub Actions, with arrows for sign-in, pages, data, votes, voice and scans. The path for opening the site is in red.">
 </picture>
 
-**[Open the interactive map](https://claude.ai/artifact/ErEvBz5mSVv6eJRFUK5i8s)** and pick a job, such as uploading a photo or playing a game, to see its path.
+**[Open the interactive map](https://claude.ai/artifact/ErEvBz5mSVv6eJRFUK5i8s)** and pick a job, such as uploading a photo or talking by voice, to see its path.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/architecture-scan-dark.png">
