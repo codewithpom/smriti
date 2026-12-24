@@ -135,9 +135,14 @@
 
 @media (max-width: 639px) {
   .side-foot {
+    flex: 0 1 auto; /* lets it wrap instead of pushing "Sign out" off the screen */
     flex-wrap: wrap;
     justify-content: flex-end;
   }
+  .side-foot .btn { padding-inline: 5px; }
+  /* Only the choice is shown ("System"); screen readers still hear "Theme: System". */
+  .side-foot [data-theme-toggle] { font-size: 0; }
+  .side-foot [data-theme-label] { font-size: 12px; }
   .toast {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
