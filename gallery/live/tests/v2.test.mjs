@@ -151,12 +151,12 @@ test('options: only hand cricket takes overs 1, 2 or 5', async () => {
     assert.equal(h.ws.last('error').code, 'bad_message');
   }
   const { a } = await open(w, 'handcricket', 2);
-  assert.deepEqual(state(a).options, { overs: 2 });
+  assert.deepEqual(state(a).options, { overs: 2, wickets: 3 });
 });
 
 test('teams: join a side, switch, full side refused, both sides needed to start', async () => {
   const w = await world();
-  const { id, a } = await open(w, 'handcricket', 5, { options: { overs: 1 } });
+  const { id, a } = await open(w, 'handcricket', 5, { options: { overs: 1, wickets: 2 } });
   assert.equal(state(a).players[0].team, 0);
   const b = await w.join(w.table(id), B);
   await b.say({ t: 'sit', team: 0 });
