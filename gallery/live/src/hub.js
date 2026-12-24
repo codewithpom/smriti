@@ -132,7 +132,6 @@ export class Hub {
     if (pathname === '/award') return this.awardRequest(body);
     if (pathname === '/table-update') return this.tableUpdate(body);
     if (pathname === '/result') return this.result(body);
-    if (pathname === '/who') return this.who(body);
     return reply({ ok: false, error: 'not_found' }, 404);
   }
 
@@ -166,14 +165,6 @@ export class Hub {
       const user = ws.deserializeAttachment();
       if (ws !== except && user && !user.gone) send(ws, value);
     }
-  }
-
-  // Name fields for a Pages Function; the uid stays on the server side.
-  who(body) {
-    const uid = body?.uid;
-    if (typeof uid !== 'string' || !UID.test(uid)) return reply({ ok: false, error: 'bad_message' }, 400);
-    const [row] = this.sql('SELECT pid, label FROM players WHERE uid = ?', uid);
-    return reply({ ok: true, pid: row?.pid ?? '', label: row?.label ?? '' });
   }
 
   // Keeps the name fields used by the leaderboard. Writes only when something changed.
@@ -520,14 +511,14 @@ export class Hub {
   }
 
   // Pays once per (uid, key). A refusal writes nothing, so a capped item can be paid on a later day.
-  pay(uid, key, kind) {
+  pay(uid, key, kind, uncapped = false) {
     if (this.sql('SELECT key FROM paid WHERE uid = ? AND key = ?', uid, key).length) return 0;
     const day = new Date(Date.now()).toISOString().slice(0, 10);
     const [count] = this.sql('SELECT n FROM daily WHERE uid = ? AND kind = ? AND day = ?', uid, kind, day);
     const used = count?.n ?? 0;
-    if (used >= CAP[kind]) return 0;
+    if (!uncapped && used >= CAP[kind]) return 0;
     this.sql('INSERT INTO paid (uid, key) VALUES (?, ?)', uid, key);
-    this.sql('INSERT INTO daily (uid, kind, day, n) VALUES (?, ?, ?, ?) ON CONFLICT (uid, kind) DO UPDATE SET day = excluded.day, n = excluded.n', uid, kind, day, used + 1);
+    if (!uncapped) this.sql('INSERT INTO daily (uid, kind, day, n) VALUES (?, ?, ?, ?) ON CONFLICT (uid, kind) DO UPDATE SET day = excluded.day, n = excluded.n', uid, kind, day, used + 1);
     this.sql("INSERT INTO players (uid, pid, label, coins) VALUES (?, '', '', ?) ON CONFLICT (uid) DO UPDATE SET coins = coins + excluded.coins", uid, REWARD[kind]);
     return REWARD[kind];
   }
@@ -544,7 +535,12 @@ export class Hub {
       return reply({ ok: false, error: 'bad_message', paid: 0 }, 400);
     }
     let paid = 0;
-    for (const key of keys) paid += this.pay(uid, key, kind);
+    // The admin catch-up for old uploads has no daily limit, and names people who have never opened the site.
+    const backfill = body.backfill === true && kind === 'upload';
+    for (const key of keys) paid += this.pay(uid, key, kind, backfill);
+    if (backfill && (body.pid || body.label)) {
+      this.sql("UPDATE players SET pid = ?, label = ? WHERE uid = ? AND pid = '' AND label = ''", String(body.pid ?? ''), String(body.label ?? '').slice(0, 64), uid);
+    }
     if (paid) this.sendCoins(uid);
     return reply({ ok: true, paid, coins: this.coins(uid) });
   }

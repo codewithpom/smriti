@@ -118,7 +118,7 @@ Table `{t:'react', r}` with `r` in `gg bro clutch duck rip fire lol sus`, from a
 - `hello` adds `online: [pid]`: distinct non-empty pids with an open hub socket, the viewer's included.
 - `{t:'online', pids:[pid]}` is broadcast when that set changes (first socket of a pid opens, last one closes). No storage write.
 - Browser: `hub.state.online` is an array of pids; `hub.on('online', fn)`; cleared on disconnect.
-- Internal HTTP `POST /who {uid}` -> `{ok:true, pid, label}` from `players`; unknown uid -> both `''`. Bad uid -> 400.
+- `POST /award` with `backfill:true` (kind `upload`, admin catch-up) skips the daily limit and fills an empty `players` name from `pid`/`label`.
 
 ## Voice (Table)
 Peer-to-peer WebRTC audio; the Table only passes signalling. Anyone allowed at the table may join, at most 8. One voice socket per uid (a newer join replaces the older). Voice membership lives in the socket attachment (survives hibernation); no storage write.
@@ -137,5 +137,5 @@ Engines keep `state.log` (tolerate a stored state without it), add every action 
 
 ## Photo info (Pages Function `functions/api/photo/[id].js`, approved users)
 `id` = `p[0-9a-f]{8}`, looked up in `state/catalog.json`; missing or `pending` -> 404.
-- `GET /api/photo/<id>` -> `{ok:true, source:'upload'|'facebook'|'archive', uploader:{pid,label}|null, original:boolean}`. `facebook` = name starts `fb-`. `uploader` comes from Hub `/who` with the catalog's `uploader` uid. `original` = `originals/<file>` exists in storage. The uid is never returned.
+- `GET /api/photo/<id>` -> `{ok:true, source:'upload'|'facebook'|'archive', uploader:{pid,label}|null, original:boolean}`. `facebook` = name starts `fb-`. The uploader uid is the catalog's `uploader`, else the `status/uploads/<uid>.json` that lists the photo as live; `pid`/`label` come from Firestore `users/<uid>`, read with the service account (`_shared/uploads.js`). `POST /api/admin/upload-coins` pays every approved upload not yet paid. `original` = `originals/<file>` exists in storage. The uid is never returned.
 - `GET /api/photo/<id>?download=1` -> that file as an attachment, camera metadata (EXIF, XMP, GPS) removed, orientation kept. Never serves `originals/uploads/raw/`.
