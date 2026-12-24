@@ -34,6 +34,7 @@ const SYNONYMS = [
   ['durga', 'durgotsav'], ['holi', 'dol'], ['swamiji', 'swami', 'vivekananda'], ['football', 'soccer'],
   ['exam', 'examination', 'test'], ['canteen', 'dining'], ['prize', 'award'], ['tricolour', 'flag'],
   ['bicycle', 'cycle', 'bike'],
+  ['big', 'large', 'huge'],
 ];
 // Descriptions say what is seen; people type what it means.
 const SEEN_AS = [[/\b(?:orange|saffron|ochre) robes?\b/i, ['monk', 'maharaj', 'sannyasi']]];
@@ -188,7 +189,8 @@ export function buildIndex(photos, { peopleById = new Map() } = {}) {
 }
 
 // The indexed words one query word stands for, from the strictest tier that finds any.
-function expand(index, word) {
+// "typing" is false for a word that has others after it.
+function expand(index, word, typing) {
   const found = new Map(); // indexed word -> score factor
   const stem = singular(word);
   const addForms = (w, factor, pluralFactor) => {
@@ -210,8 +212,10 @@ function expand(index, word) {
 
   // A short number matches too many days and years to be worth completing.
   if (!SHORT_NUMBER.test(word)) {
-    addPrefixed(word, FACTOR.prefix);
-    if (stem !== word) addPrefixed(stem, FACTOR.prefix);
+    // Many words start with the same few letters: "big hall" is not about a "bigfoot". Names are still completed.
+    const keep = typing || word.length > 3 ? undefined : (term) => index.terms.get(term).person;
+    addPrefixed(word, FACTOR.prefix, keep);
+    if (stem !== word) addPrefixed(stem, FACTOR.prefix, keep);
   }
   if (found.size) return { found, typo: null };
 
@@ -345,7 +349,7 @@ export function search(index, q, { meaning } = {}) {
     const all = str(q).trim() ? [] : index.docs.map(({ photo }) => ({ photo, score: 0, why: [] }));
     return { results: all, corrected: null };
   }
-  const expanded = used.map((word) => expand(index, word));
+  const expanded = used.map((word, i) => expand(index, word, i === used.length - 1));
   const matched = wordResults(index, expanded);
   // Only a name typed in full counts; words that merely start or sound like a name are common.
   const namesPerson = expanded.some((x) => [...x.found].some(([w, factor]) => factor >= FACTOR.plural && index.terms.get(w).person));

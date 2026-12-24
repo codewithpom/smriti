@@ -42,6 +42,18 @@ test('half-typed words match', () => {
   assert.equal(top('sara'), 'puja');
 });
 
+test('a short whole word is not read as the start of another one', () => {
+  const two = buildIndex([
+    { ...base, id: 'fair', alt: 'Men on an auditorium stage', event: { id: 'e9', name: 'Bigyan Fair' } },
+    { ...base, id: 'crowd', alt: 'A large audience in an auditorium', people: ['S1'] },
+  ], { peopleById: new Map(people.map((x) => [x.id, x])) });
+  const find = (q) => search(two, q).results.map((r) => r.photo.id);
+  assert.deepEqual(find('big auditorium'), ['crowd']);
+  assert.equal(find('bigy')[0], 'fair');
+  assert.equal(find('fair big')[0], 'fair'); // the last word may still be half-typed
+  assert.deepEqual(find('ash auditorium'), ['crowd']); // names are still completed
+});
+
 test('all words must fit, so a second word narrows the result', () => {
   assert.deepEqual(ids('asha puja'), ['puja']);
   assert.deepEqual(ids('asha holi'), []);
