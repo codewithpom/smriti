@@ -487,6 +487,11 @@ def publish(remote, dest):
         shutil.copy2(GALLERY / name, public / name)
     for folder in ("css", "js"):
         shutil.copytree(GALLERY / folder, public / folder, dirs_exist_ok=True)
+    # What lets a phone install the site as an app. The site works without it.
+    if (GALLERY / "manifest.webmanifest").is_file():
+        shutil.copy2(GALLERY / "manifest.webmanifest", public / "manifest.webmanifest")
+    if (GALLERY / "icons").is_dir():
+        shutil.copytree(GALLERY / "icons", public / "icons", dirs_exist_ok=True)
     shutil.copytree(GALLERY / "functions", dest / "functions", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("tests", "*.md"))
     (dest / "wrangler.toml").write_text(pages_config(os.environ, data_versions(remote)), encoding="utf-8")

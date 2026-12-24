@@ -19,8 +19,8 @@ foreach ($d in $dist, $stage) { if (Test-Path $d) { Remove-Item $d -Recurse -For
 New-Item -ItemType Directory -Path $dist, $stage | Out-Null
 python "$PSScriptRoot\obfuscate.py" --src $site.Src --out $stage
 if ($LASTEXITCODE -ne 0) { throw "obfuscate.py failed" }
-Copy-Item "$root\index.html", "$root\404.html", "$root\_headers" $dist
-Copy-Item "$root\css", "$root\js", "$stage\img" $dist -Recurse
+Copy-Item "$root\index.html", "$root\404.html", "$root\_headers", "$root\manifest.webmanifest" $dist
+Copy-Item "$root\css", "$root\js", "$root\icons", "$stage\img" $dist -Recurse
 if (Test-Path "$stage\avatars") { Copy-Item "$stage\avatars" $dist -Recurse }
 if ($Target -eq "smriti") {
   # Public demo: the data is fabricated, so it can be a plain static file and needs no sign-in.
