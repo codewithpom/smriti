@@ -19,11 +19,12 @@ export function award(env, uid, key, kind) {
   return postAward(env, { uid, key, kind });
 }
 
-export async function awardMany(env, uid, keys, kind) {
+// `extra` is for the admin catch-up only: {backfill, pid, label}.
+export async function awardMany(env, uid, keys, kind, extra = {}) {
   let paid = 0;
   // The Hub accepts at most 100 keys in one request.
   for (let start = 0; start < keys.length; start += 100) {
-    paid += await postAward(env, { uid, keys: keys.slice(start, start + 100), kind });
+    paid += await postAward(env, { ...extra, uid, keys: keys.slice(start, start + 100), kind });
   }
   return paid;
 }

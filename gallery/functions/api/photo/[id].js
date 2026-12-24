@@ -2,6 +2,8 @@
 // ?download=1 sends the original with camera metadata (EXIF, XMP, GPS) removed. A file that cannot be cleaned is never sent.
 import { requireApproved, errorResponse, jsonResponse } from '../../_shared/auth.js';
 import { storage, getJson } from '../../_shared/store.js';
+import { firestoreDb } from '../../_shared/firestore.js';
+import { ownersOf, uploaderProfile } from '../../_shared/uploads.js';
 
 const ID = /^p[0-9a-f]{8}$/;
 // The catalog is parsed once per isolate and reused this long, so an approval or removal shows within it.
@@ -28,17 +30,11 @@ function originalKey(file) {
   return `originals/${file}`;
 }
 
-// The Hub knows the pid or label behind a uid. No binding or any failure means the uploader is unknown.
-async function who(env, uid) {
-  if (!env.HUB || typeof uid !== 'string' || !uid) return null;
+// Unknown (no owner, or Firestore cannot be read) shows no name; the rest of the answer still works.
+async function who(env, store, catalog, id) {
   try {
-    const hub = env.HUB.get(env.HUB.idFromName('hub'));
-    const response = await hub.fetch('https://live/who', { method: 'POST', body: JSON.stringify({ uid }) });
-    if (!response.ok) return null;
-    const body = await response.json();
-    const pid = typeof body.pid === 'string' ? body.pid : '';
-    const label = typeof body.label === 'string' ? body.label : '';
-    return pid || label ? { pid, label } : null;
+    const uid = (await ownersOf(store, [...catalog.values()])).get(id);
+    return uid ? await uploaderProfile(firestoreDb(env), uid) : null;
   } catch {
     return null;
   }
@@ -250,7 +246,8 @@ export async function onRequestGet({ request, env, params }) {
     const name = String(entry.name ?? entry.file?.split('/').pop() ?? '');
     const source = name.startsWith('fb-') ? 'facebook'
       : entry.uploader || String(entry.file ?? '').startsWith('uploads/') ? 'upload' : 'archive';
-    return jsonResponse({ ok: true, source, uploader: await who(env, entry.uploader), original });
+    const uploader = source === 'facebook' ? null : await who(env, store, catalog, id);
+    return jsonResponse({ ok: true, source, uploader, original });
   } catch {
     return errorResponse(503, 'storage_unavailable');
   }

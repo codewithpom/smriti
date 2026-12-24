@@ -21,15 +21,14 @@ function bucket() {
     async list({ prefix }) { return { objects: [...objects.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })) }; },
   };
 }
-const hub = (answer) => ({
-  idFromName: (name) => name,
-  get: () => ({ async fetch(url, init) { hubCalls.push([url, JSON.parse(init.body)]); return answer(); } }),
-});
+// Profiles as the service account sees them; `null` means Firestore is down.
+let profiles;
+const serviceAccount = JSON.stringify({ client_email: 'svc@example.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 function call(env, id, { download = false, as = 'student-1', auth = true } = {}) {
   const headers = auth ? { authorization: `Bearer ${token(as)}` } : {};
   return onRequestGet({ request: new Request(`https://gallery.test/api/photo/${id}${download ? '?download=1' : ''}`, { headers }), env, params: { id } });
 }
-const env = (extra = {}) => ({ FIREBASE_PROJECT_ID: PROJECT, PHOTOS: bucket(), ...extra });
+const env = (extra = {}) => ({ FIREBASE_PROJECT_ID: PROJECT, PHOTOS: bucket(), GOOGLE_SERVICE_ACCOUNT_JSON: serviceAccount, ...extra });
 const catalog = (entries) => objects.set('state/catalog.json', new TextEncoder().encode(JSON.stringify(entries)));
 
 // ---- tiny files carrying a secret in every metadata slot
@@ -49,9 +48,15 @@ describe('photo info', () => {
   let realFetch;
   before(() => {
     realFetch = globalThis.fetch;
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init = {}) => {
       if (url.startsWith('https://www.googleapis.com/')) return Response.json({ keys: [jwk] });
+      if (url.startsWith('https://oauth2.googleapis.com/')) return Response.json({ access_token: 'svc', expires_in: 3600 });
       const uid = url.split('/').pop();
+      if (init.headers?.authorization === 'Bearer svc') {
+        if (!profiles) return new Response('', { status: 500 });
+        const fields = profiles[uid];
+        return fields ? Response.json({ fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, { stringValue: v }])) }) : new Response('', { status: 404 });
+      }
       return Response.json({ fields: { status: { stringValue: uid === 'waiting' ? 'pending' : 'approved' } } });
     };
   });
@@ -59,7 +64,7 @@ describe('photo info', () => {
   beforeEach(() => {
     resetJwksCache();
     objects = new Map();
-    hubCalls = [];
+    profiles = { 'secret-uid': { regno: '1234' }, 'lost-uid': { regno: '', email: 'guest@example.com' } };
     catalog([
       { id: 'p00000001', file: 'uploads/up-a.jpg', name: 'up-a.jpg', uploader: 'secret-uid' },
       { id: 'p00000002', file: 'uploads/fb-1.jpg', name: 'fb-1.jpg' },
@@ -81,19 +86,24 @@ describe('photo info', () => {
     }
   });
 
-  test('info names the source and uploader, never the uid', async () => {
-    const e = env({ HUB: hub(() => Response.json({ ok: true, pid: 'S1234', label: '' })) });
+  test('info names the source and uploader without the uploader ever opening the site, never the uid', async () => {
+    const e = env();
     const up = await (await call(e, 'p00000001')).text();
     assert.deepEqual(JSON.parse(up), { ok: true, source: 'upload', uploader: { pid: 'S1234', label: '' }, original: true });
     assert.ok(!up.includes('secret-uid'));
-    assert.deepEqual(hubCalls, [['https://live/who', { uid: 'secret-uid' }]]);
     assert.deepEqual(await (await call(e, 'p00000002')).json(), { ok: true, source: 'facebook', uploader: null, original: false });
     assert.deepEqual(await (await call(e, 'p00000003')).json(), { ok: true, source: 'archive', uploader: null, original: false });
   });
 
-  test('a missing, failing or ignorant Hub leaves the uploader unknown', async () => {
-    for (const HUB of [undefined, hub(() => { throw new Error('down'); }), hub(() => new Response('', { status: 500 })), hub(() => Response.json({ ok: true, pid: '', label: '' }))]) {
-      assert.equal((await (await call(env({ HUB }), 'p00000001')).json()).uploader, null);
+  test('a catalog entry that lost its uploader is filled from the upload status files', async () => {
+    objects.set('status/uploads/lost-uid.json', new TextEncoder().encode(JSON.stringify({ items: [{ state: 'live', photo: 'p00000003' }] })));
+    assert.deepEqual((await (await call(env(), 'p00000003')).json()).uploader, { pid: '', label: 'guest' });
+  });
+
+  test('a missing profile or unreadable Firestore leaves the uploader unknown', async () => {
+    for (const set of [{}, null]) {
+      profiles = set;
+      assert.equal((await (await call(env(), 'p00000001')).json()).uploader, null);
     }
   });
 

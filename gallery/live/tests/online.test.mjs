@@ -45,15 +45,12 @@ test('a closing socket the runtime still lists does not keep a pid online', asyn
   assert.deepEqual(a.ws.last('online').pids, ['S1001']);
 });
 
-test('/who gives the name fields, empty for unknown uids, 400 for bad ones', async () => {
+
+test('the upload catch-up ignores the daily limit, pays once and names the uploader', async () => {
   const w = await world();
-  await w.join(w.hub(), A);
-  await w.join(w.hub(), G);
-  assert.deepEqual(await w.post(w.hub(), '/who', { uid: 'ua' }), { ok: true, pid: 'S1001', label: '' });
-  assert.deepEqual(await w.post(w.hub(), '/who', { uid: 'ug' }), { ok: true, pid: '', label: 'guest' });
-  assert.deepEqual(await w.post(w.hub(), '/who', { uid: 'nobody' }), { ok: true, pid: '', label: '' });
-  for (const body of [null, {}, { uid: 5 }, { uid: 'a b' }, { uid: '' }]) {
-    const response = await w.hub().fetch(new Request('https://live/who', { method: 'POST', body: JSON.stringify(body) }));
-    assert.equal(response.status, 400);
-  }
+  const keys = Array.from({ length: 60 }, (_, i) => `upload:p${i}`);
+  const body = { uid: 'u-new', keys, kind: 'upload', backfill: true, pid: 'S1234', label: '' };
+  assert.equal((await w.post(w.hub(), '/award', body)).paid, 1200);
+  assert.equal((await w.post(w.hub(), '/award', body)).paid, 0);
+  assert.equal(w.hub().sql('SELECT pid FROM players WHERE uid = ?', 'u-new')[0].pid, 'S1234');
 });
