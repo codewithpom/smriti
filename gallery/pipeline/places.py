@@ -240,7 +240,8 @@ def build_prompt(photo, desc, photos):
 
 
 def command(prompt, model):
-    return ["agy", "-p", prompt, "--dangerously-skip-permissions", "--model", model,
+    # The photo and its caption are untrusted, so the model never gets an unrestricted terminal.
+    return ["agy", "-p", prompt, "--sandbox", "--dangerously-skip-permissions", "--model", model,
             "--print-timeout", f"{PRINT_SECONDS}s"]
 
 
