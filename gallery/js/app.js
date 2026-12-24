@@ -13,6 +13,7 @@ import * as review from './views/review.js';
 import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
 import { hub, playerName } from './live.js';
+import { lounge, mountLoungeBar } from './voice-lounge.js';
 
 const SITE = 'RKMV Gallery';
 const views = { discover, gallery, people, person, friends, places, review };
@@ -221,6 +222,18 @@ function initLive() {
   hub.on('invite', showInvite);
 }
 
+// Game sounds are lowered while somebody talks in the voice room. The sound code is fetched only then.
+let ducked = false;
+function initLounge() {
+  mountLoungeBar();
+  lounge.onChange(() => {
+    const talking = lounge.joined && lounge.voice.speaking.size > 0;
+    if (talking === ducked) return;
+    ducked = talking;
+    import('./games/fx.js').then((fx) => fx.duck?.(ducked)).catch(() => {});
+  });
+}
+
 function showGate(acc) {
   const back = () => { access = null; route(); };
   const out = el('button', { type: 'button', class: 'btn', onclick: () => signOut() }, 'Sign out');
@@ -348,6 +361,7 @@ function init() {
   applyTheme(theme);
   onChange(showCount);
   initLive();
+  initLounge();
   window.addEventListener('hashchange', route);
   if (DEMO) document.body.prepend(el('p', { class: 'muted small', role: 'note', style: { margin: '0', padding: '.5rem 1rem', textAlign: 'center', background: 'var(--surface-2, #eee)' } }, 'Demo with fabricated data. Faces are AI-generated (SFHQ, CC0) and nobody is real. Answers are not saved. ',
     el('a', { href: 'https://github.com/codewithpom/smriti', rel: 'noopener' }, 'Source code')));

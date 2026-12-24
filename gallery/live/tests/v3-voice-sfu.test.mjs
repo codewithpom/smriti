@@ -350,3 +350,12 @@ test('no voice server: the direct calls take over', async () => {
   page.voice.destroy();
   assert.ok(page.tracks.every((track) => track.stopped));
 });
+
+test('the common room never falls back to direct calls, so joining never asks for the microphone', async () => {
+  const page = browser({ sfu: false, startMuted: true });
+  await page.voice.join();
+  assert.deepEqual([page.asked, page.voice.joined, page.voice.muted], [0, true, true]);
+  page.voice.handle({ t: 'error', code: 'voice_off' }); // what the server says when it has no voice server
+  assert.deepEqual([page.voice.joined, page.voice.error], [false, 'off']);
+  page.voice.destroy();
+});

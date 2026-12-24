@@ -369,6 +369,7 @@ export function openVoice({ send, uid, onChange, startMuted = false, load = () =
   let iceWait = null; // {rid, done} while voice.ice is unanswered
   let attempt = 0; // bumped by leave and destroy
   let hold = false; // only for direct calls; the voice server version keeps its own
+  let failure = null; // why there is no `voice` after a join
   let destroyed = false;
   const volumes = new Map();
 
@@ -396,24 +397,29 @@ export function openVoice({ send, uid, onChange, startMuted = false, load = () =
     voice = null;
     server = false;
     hold = false;
+    failure = null;
     changed();
     const ice = await askIce();
     if (mine !== attempt) return;
     let create = createVoice;
-    if (ice?.sfu) {
+    // The common room starts muted and has no direct calls: without an answer the voice server is tried anyway.
+    if (ice?.sfu || startMuted) {
       try {
         create = (await load()).createVoiceSfu;
         server = true;
       } catch {
         // The file could not be fetched; the direct calls need nothing more.
+        if (startMuted && mine === attempt) {
+          failure = 'off';
+          changed();
+        }
       }
-      if (mine !== attempt) return;
+      if (mine !== attempt || failure) return;
     }
     voice = create({ send, uid, onChange, ice, startMuted });
     for (const [id, value] of volumes) voice.setVolume?.(id, value);
     voice.handle({ t: 'voice', peers });
     await voice.join();
-    if (!server && startMuted && mine === attempt) voice.setMuted(true);
   }
 
   function stop() {
@@ -492,7 +498,7 @@ export function openVoice({ send, uid, onChange, startMuted = false, load = () =
     get peers() { return voice ? voice.peers : peers.slice(); },
     get speaking() { return voice?.speaking ?? new Set(); },
     get failed() { return voice?.failed ?? new Set(); },
-    get error() { return voice?.error ?? null; },
+    get error() { return voice?.error ?? failure; },
     get canSetVolume() { return voice?.canSetVolume ?? false; },
     get device() { return voice?.device ?? ''; },
     get hold() { return server ? voice.hold : hold && Boolean(voice?.joined); },
