@@ -57,6 +57,11 @@ class EventsTest(unittest.TestCase):
         for bad in (["4.42.37"], ["1.2.25.4"], ["7/8"], ["version 1.2.3"]):
             self.assertIsNone(e.printed_date(bad))
 
+    def test_a_phone_stamp_with_the_month_first_is_read(self):
+        self.assertEqual(e.printed_date(["12/19/2026, 19:47"]), "2026-12-19")
+        self.assertEqual(e.printed_date(["05/09/2025, 10:00"]), "2025-09-05")   # could be either: India writes the day first
+        self.assertIsNone(e.printed_date(["12/19/2026"]))
+
     def test_a_plaque_does_not_date_the_photo(self):
         self.assertIsNone(e.printed_date(["ON THE AUSPICIOUS OCCASION OF A FESTIVAL - ON FRIDAY, 27 JUNE 2025"]))
         self.assertIsNone(e.printed_date(["Inaugurated on 27.06.2025"]))
@@ -67,6 +72,12 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(e.real_dates(photos, d), {"p0": "2025-09-05", "p1": "2024-12-12", "p2": None, "p3": None, "ok": "2026-07-20"})
         bulk = [photo(f"b{i}", "2026-11-02") for i in range(e.SHARED_DAY)]
         self.assertEqual(set(e.real_dates(bulk, {}).values()), {None})
+
+    def test_a_day_with_photos_from_everywhere_was_a_day_of_sharing(self):
+        mixed = [{**photo(f"m{i}", "2026-10-31"), "scene": f"s{i % 5}"} for i in range(10)]
+        self.assertEqual(set(e.real_dates(mixed, {}).values()), {None})
+        for few in (mixed[:9], [{**p, "scene": "s1"} for p in mixed]):   # a small day, and one event with many photos
+            self.assertEqual(set(e.real_dates(few, {}).values()), {"2026-10-31"})
 
     def test_review_reply_cannot_add_or_lose_photos(self):
         ids = ["p1", "p2", "p3"]
