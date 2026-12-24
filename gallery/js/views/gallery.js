@@ -73,8 +73,10 @@ export function mount(root, ctx) {
   const count = el('p', { class: 'muted num', 'aria-live': 'polite' });
   const host = el('div');
   const note = el('p', { class: 'search-note', 'aria-live': 'polite', hidden: true });
+  let waiting = false; // something changed under an open photo; shown when it closes
+  const photoOpen = () => location.hash.startsWith('#/photo/');
   const onWords = debounce(() => {
-    if (location.hash.startsWith('#/photo/')) return; // a photo was opened in the meantime
+    if (photoOpen()) { waiting = true; return; }
     commit(true);
   }, RENDER_MS);
   const onPause = debounce(async () => {
@@ -82,10 +84,10 @@ export function mount(root, ctx) {
     const mine = ++asked;
     if (!words || state.exact || found?.words === words) return;
     const map = await meaningScores(words);
-    // Late answers are dropped, and the order must not change under an open photo.
-    if (!map || mine !== asked || words !== state.q.trim() || location.hash.startsWith('#/photo/')) return;
+    if (!map || mine !== asked || words !== state.q.trim()) return; // a late answer
     found = { words, scores: map };
-    results();
+    // The order must not change under an open photo.
+    if (photoOpen()) waiting = true; else results();
   }, MEANING_MS);
   function cancelSearch() { onWords.cancel(); onPause.cancel(); asked++; }
   const box = createSearchBox({
@@ -304,6 +306,7 @@ export function mount(root, ctx) {
       results();
       onPause();
     },
+    resume() { if (waiting) { waiting = false; commit(true); } },
     unmount() { cancelSearch(); grid?.destroy(); },
   };
 }

@@ -86,6 +86,8 @@ def fields_for(row, legacy):
         return old
     out = {"alt": row["caption"], "activity": row["activity"], "objects": row["objects"],
            "text": _list(row["text"] + old["text"], 50)}
+    if row["src"] == "open":
+        out.update({key: out[key] or old[key] for key in ("activity", "objects")})
     for key in ("setting", "place"):
         if row.get(key):
             out[key] = row[key]

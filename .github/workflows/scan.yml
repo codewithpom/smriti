@@ -124,8 +124,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: ~/.insightface, key: "insightface-${{ hashFiles('gallery/pipeline/requirements-scan.txt') }}" }
       - name: Cache the photo description model
+        id: vlm
         if: ${{ env.DESCRIBE_PHOTOS == 'true' }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: ~/.cache/smriti-vlm, key: "smriti-vlm-${{ hashFiles('gallery/pipeline/describe_open.py') }}" }
       - name: Cache published images
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -176,6 +177,17 @@ jobs:
           [ "${{ inputs.verbose }}" = "true" ] && args+=(--verbose)
           [ -n "${{ inputs.migrate_from }}" ] && args+=(--migrate-from "${{ inputs.migrate_from }}")
           python gallery/pipeline/ci_scan.py "${args[@]}"
+      - name: Check the photo description model
+        id: vlm_ready
+        # A cache cannot be changed once saved, so only a complete download is kept.
+        if: ${{ env.DESCRIBE_PHOTOS == 'true' && steps.vlm.outputs.cache-hit != 'true' }}
+        run: |
+          cd gallery/pipeline
+          python -c 'import describe_open as d, pathlib; print("ready=" + str(all((pathlib.Path.home() / ".cache/smriti-vlm" / i["name"]).is_file() for i in d.DOWNLOADS)).lower())' >> "$GITHUB_OUTPUT"
+      - name: Save the photo description model
+        if: ${{ steps.vlm_ready.outputs.ready == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with: { path: ~/.cache/smriti-vlm, key: "smriti-vlm-${{ hashFiles('gallery/pipeline/describe_open.py') }}" }
       - name: Set up Node for publish
         if: ${{ steps.scan.outputs.publish == 'true' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4

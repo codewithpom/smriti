@@ -58,6 +58,22 @@ def _pipeline_output(verbose, function, *args, **kwargs):
     return result
 
 
+REBUILD = "state/rebuild.json"
+
+
+def _forget_removed(catalog):
+    """What was read from a photo goes when the photo does."""
+    kept = {entry["id"] for entry in catalog}
+    for name in ("descriptions.json", "places.json"):
+        path = DATA / name
+        if not path.exists():
+            continue
+        store = json.loads(path.read_text(encoding="utf-8"))
+        rows = {pid: row for pid, row in store["photos"].items() if pid in kept}
+        if len(rows) != len(store["photos"]):
+            path.write_text(json.dumps({**store, "photos": rows}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+
+
 def _status(remote, state, stage, step, steps, started, counts=None):
     old = remote.get_json("status/scan.json", {})
     if old.get("stage") != stage or old.get("state") != state:
@@ -492,7 +508,8 @@ def scan(args, remote=None):
         review_snapshot = remote.ls("review/")
         # Facebook goes first, so that a day with nothing new stops before the expensive pull.
         fb_photos, fb_changed = _fetch_facebook(remote, verbose) if args.fetch_facebook else ([], False)
-        if (not pending_snapshot and not review_snapshot and not fb_photos and
+        rebuild = remote.get(REBUILD) is not None   # descriptions, events or places were sent from a PC
+        if (not pending_snapshot and not review_snapshot and not fb_photos and not rebuild and
                 not args.recluster and not args.reembed and not args.eval):
             if fb_changed:
                 remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
@@ -629,6 +646,7 @@ def scan(args, remote=None):
         catalog, changed, deleted_images, deleted_reviews = _apply_reviews(remote, catalog, statuses, fx_cache)
         counts["published"] = sum(1 for rows in statuses.values() for row in rows if row.get("state") == "live")
         path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
+        _forget_removed(catalog)
         if process_entries and os.environ.get("DESCRIBE_PHOTOS", "").lower() == "true":
             stage = "describe"
             kept = {entry["id"] for entry in catalog}
@@ -691,6 +709,8 @@ def scan(args, remote=None):
         completed = [key for key in recorded if any(row.get("key") == key for rows in statuses.values() for row in rows)]
         to_delete = deleted_images + deleted_reviews + completed
         to_delete.extend(corrections_merged)
+        if rebuild:
+            to_delete.append(REBUILD)
         remote.delete(to_delete)
         _safe_print(f"scan complete: new={counts['new']} duplicates={counts['duplicates']} faces={counts['faces']} published={counts['published']}")
         return 0

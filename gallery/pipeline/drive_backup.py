@@ -75,7 +75,11 @@ def backup(source, drive, stamp: str | None = None, keep: int = 8) -> str | None
             if MARKER in drive.list(folder):
                 print("this day already has a complete backup; skipped")
                 return None
-            drive.delete_folder(folder)  # left over from a run that failed
+        # Folders left by runs that failed can never be restored, and could fill the Drive for good.
+        done = complete(drive)
+        for old in drive.folders():
+            if BACKUP_NAME.fullmatch(old) and old not in done:
+                drive.delete_folder(old)
         parts = sorted(packed.iterdir())
         for part in parts:
             drive.upload(folder, part)
@@ -91,10 +95,7 @@ def backup(source, drive, stamp: str | None = None, keep: int = 8) -> str | None
         marker.write_text(json.dumps({"parts": len(parts)}), encoding="utf-8")
         drive.upload(folder, marker)
 
-    done = complete(drive)
-    # A run that failed on another day leaves a part-filled folder that can never be restored.
-    unfinished = [f for f in drive.folders() if BACKUP_NAME.fullmatch(f) and f not in done]
-    for old in done[:-keep] + unfinished:
+    for old in complete(drive)[:-keep]:
         if old != folder:
             drive.delete_folder(old)
     return folder

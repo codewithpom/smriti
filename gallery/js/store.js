@@ -196,7 +196,10 @@ onUser((user) => {
 
 // Photo vectors for search by meaning, asked for on the first search only. null when there is no file.
 let vectors = null;
-export const loadVectors = () => (vectors ||= get('vectors', false));
+export const loadVectors = () => (vectors ||= get('vectors', false).then((file) => {
+  if (!file) vectors = null; // one failed request must not switch it off until a reload
+  return file;
+}));
 
 let loading = null;
 const DATA = ['photos', 'people', 'graph', 'questions'];
@@ -236,6 +239,7 @@ async function doLoad() {
 
 export function load(force = false) {
   if (!loading || force) {
+    if (force) vectors = null;
     loading = doLoad().then((s) => {
       startLive();
       return s;

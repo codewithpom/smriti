@@ -1,5 +1,9 @@
+import contextlib
+import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import events as e
 
@@ -59,6 +63,17 @@ class EventsTest(unittest.TestCase):
     def test_garbage_reply_keeps_the_group_as_unsure(self):
         got = e.apply_reply(["p1", "p2"], "sorry")
         self.assertEqual([(g["photos"], g["sure"]) for g in got], [(["p1", "p2"], False)])
+
+    def test_a_failed_review_keeps_the_names_already_found(self):
+        def quota(*args, **kwargs):
+            raise TimeoutError
+        old = [{"id": "e1", "name": "Sports Day", "photos": ["a", "b"], "sure": True}]
+        with tempfile.TemporaryDirectory() as tmp:
+            for pid in "abc":
+                (Path(tmp) / f"{pid}.jpg").write_bytes(b"x")
+            with contextlib.redirect_stdout(io.StringIO()):
+                got = e.review([["a", "b", "c"]], {}, Path(tmp), runner=quota, old_events=old)
+        self.assertEqual([(x["name"], x["photos"], x["sure"]) for x in got], [("Sports Day", ["a", "b"], True), ("", ["c"], False)])
 
     def test_event_ids_are_stable_when_a_photo_joins(self):
         old = e.assign_ids([{"name": "Sports Day", "photos": ["p1", "p2", "p3"], "sure": True}], [])

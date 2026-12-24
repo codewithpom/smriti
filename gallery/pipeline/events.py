@@ -285,7 +285,18 @@ def _save_json(path, data):
     os.replace(tmp, path)
 
 
-def review(groups, desc, folder, runner=run_agy, cache_path=None, model=MODEL, dates=None, workers=4):
+def _carry_over(group, old_events):
+    """A group the model could not be asked about keeps the names it already had."""
+    out, left = [], list(group)
+    for old in old_events:
+        same = [i for i in left if i in old["photos"]]
+        if same and old.get("sure") and old.get("name"):
+            out.append({"name": old["name"], "photos": same, "sure": True})
+            left = [i for i in left if i not in same]
+    return out + ([{"name": "", "photos": left, "sure": False}] if left else [])
+
+
+def review(groups, desc, folder, runner=run_agy, cache_path=None, model=MODEL, dates=None, workers=4, old_events=()):
     """Ask the model about every group of 2 or more; usable replies are cached so a stopped run resumes."""
     cache = {}
     if cache_path and Path(cache_path).exists():
@@ -321,7 +332,10 @@ def review(groups, desc, folder, runner=run_agy, cache_path=None, model=MODEL, d
         print("review errors:", dict(errors))
     out = []
     for n, g in enumerate(groups):
-        out += apply_reply(g, cache.get(keys[n], "")) if n in keys else [{"name": "", "photos": list(g), "sure": False}]
+        if n in keys and keys[n] not in cache:
+            out += _carry_over(g, old_events)
+        else:
+            out += apply_reply(g, cache[keys[n]]) if n in keys else [{"name": "", "photos": list(g), "sure": False}]
     return out
 
 
@@ -382,12 +396,12 @@ def main(argv=None):
     if args.dry_run:
         return
 
+    old = json.loads(args.output.read_text(encoding="utf-8"))["events"] if args.output.exists() else []
     events = review(groups, desc, args.folder, cache_path=args.cache, model=args.model, dates=dates,
-                    workers=args.workers)
+                    workers=args.workers, old_events=old)
     for event in events:
         days = sorted(dates[i] for i in event["photos"] if dates[i])
         event["date"], event["end"] = (days[0], days[-1]) if days else (None, None)
-    old = json.loads(args.output.read_text(encoding="utf-8"))["events"] if args.output.exists() else []
     events = assign_ids(merge_same(events), old)
     _save_json(args.output, {"version": 1, "events": [
         {k: e[k] for k in ("id", "name", "date", "photos", "sure")} for e in events]})

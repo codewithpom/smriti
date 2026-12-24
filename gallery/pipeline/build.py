@@ -169,10 +169,11 @@ def main():
             reason, prio = "low", 0.5
         if p["id"] in scene_hint["ask"]:
             reason, prio = "disagree", 0.9
-        elif p["scene"] != p["folder_scene"]:
+        elif not reason and p["scene"] != p["folder_scene"]:
             reason, prio = "low", 0.5
         if reason:
             opts = [p["folder_scene"]] + [s for s in (scene_hint["ask"].get(p["id"]), p["scene"], t.get("scene") if t else None, t.get("alt_scene") if t else None) if s and s != p["folder_scene"]]
+            opts = [s for s in opts if s in SCENES] or opts[:1]   # "uploads" is a folder, not a place
             questions.append({"id": f"s{p['id']}", "type": "scene", "priority": prio, "photo": p["id"], "reason": reason,
                               "options": list(dict.fromkeys(opts))[:3], "all": SCENES})
     questions = [q for q in questions if q["id"] not in set(corr.get("skipped", []))]

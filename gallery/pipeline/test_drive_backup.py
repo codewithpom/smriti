@@ -78,6 +78,18 @@ class DriveBackupTest(unittest.TestCase):
         b.backup(self.src, self.drive, stamp="2026-12-22", keep=3)
         self.assertEqual(b.complete(self.drive), ["smriti-2026-12-08", "smriti-2026-12-15", "smriti-2026-12-22"])
 
+    def test_a_failed_run_leaves_nothing_that_fills_the_drive(self):
+        self.drive.files[("smriti-2026-12-09", "junk")] = b"half"
+        real = self.drive.upload
+
+        def full(folder, path):
+            if "smriti-2026-12-09" in self.drive.folders():
+                raise OSError("quota")
+            real(folder, path)
+        self.drive.upload = full
+        b.backup(self.src, self.drive, stamp="2026-12-16")
+        self.assertEqual(self.drive.folders(), ["smriti-2026-12-16"])
+
     def test_restore_ignores_an_unfinished_backup(self):
         b.backup(self.src, self.drive, stamp="2026-12-01")
         self.drive.files[("smriti-2026-12-09", "junk")] = b"half"

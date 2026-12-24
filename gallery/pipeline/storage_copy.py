@@ -34,7 +34,11 @@ def pull(remote, dest):
 
 def push(remote, source, stamp=None):
     stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return remote.push_dir(Path(source), f"{RESTORED}/{stamp}/", only_changed=False)
+    try:
+        return remote.push_dir(Path(source), f"{RESTORED}/{stamp}/", only_changed=False)
+    finally:
+        if getattr(remote, "budget", None):
+            remote.budget.save()   # the scan shares this daily limit
 
 
 def main(argv=None, remote=None):

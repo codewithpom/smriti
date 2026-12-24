@@ -47,8 +47,34 @@ class BuildDescriptionsTest(unittest.TestCase):
         self.assertNotIn("event", got["p2"])
         self.assertIsNone(got["p2"]["date"])
 
+    def test_an_open_model_row_never_empties_old_tags(self):
+        s = {"version": 1, "photos": {}}
+        descriptions.merge(s, {"p2": {"caption": "Boys on a stage"}}, "open", "m")
+        got = self.build(descriptions=s, tags_shard_a={"p2": {"activity": ["singing"], "objects": ["harmonium"]}})["p2"]
+        self.assertEqual((got["alt"], got["activity"], got["objects"]), ("Boys on a stage", ["singing"], ["harmonium"]))
+
+    def test_a_waiting_photo_shows_nothing_and_a_known_place_shows(self):
+        s = {"version": 1, "photos": {}}
+        descriptions.merge(s, {"p1": ROW, "p2": ROW}, "antigravity", "g")
+        where = {"place": "City Museum", "confidence": "high"}
+        got = self.build(catalog=[entry("p1"), {**entry("p2"), "pending": True}], descriptions=s,
+                         places={"version": 1, "photos": {"p1": where, "p2": where}})
+        self.assertEqual((list(got), got["p1"]["place"]), (["p1"], "City Museum"))
+
+    def test_scene_questions_offer_only_real_places(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            s = {"version": 1, "photos": {}}
+            descriptions.merge(s, {"p1": {**ROW, "place": "classroom"}}, "antigravity", "g")
+            (data / "catalog.json").write_text(json.dumps([{**entry("p1"), "scene": "uploads"}]), encoding="utf-8")
+            (data / "descriptions.json").write_text(json.dumps(s), encoding="utf-8")
+            with patch.object(build, "DATA", data):
+                build.main()
+            questions = json.loads((data / "questions.json").read_text(encoding="utf-8"))
+        self.assertEqual([q["options"] for q in questions if q["type"] == "scene"], [["classroom"]])
+
     def test_the_new_files_travel_with_the_private_state(self):
-        for name in ("descriptions.json", "events.json"):
+        for name in ("descriptions.json", "events.json", "places.json", "vectors.json"):
             self.assertIn(name, remote.STATE_ALLOWLIST)
 
 

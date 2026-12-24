@@ -125,3 +125,14 @@ test('typing feels instant on a full archive', () => {
   for (const q of ['voleyball', 'techers day', 'asha puja', 'fotball rain']) search(big, q);
   assert.ok((performance.now() - start) / 4 < 60);
 });
+
+test('a class number is not read as a day of the month', () => {
+  const index = buildIndex([
+    { ...base, id: 'day5', alt: 'Boys in a classroom', date: '2025-03-05' },
+    { ...base, id: 'banner', alt: 'Boys in a classroom', date: '2025-03-05', text: ['CLASS 5'] },
+  ], { peopleById: new Map() });
+  const found = (q) => search(index, q).results.map((r) => r.photo.id).sort();
+  assert.deepEqual(found('class 5'), ['banner']);
+  assert.deepEqual(found('5 march'), ['banner', 'day5']);
+  assert.deepEqual(found('classroom 2025 5'), ['banner', 'day5']);
+});

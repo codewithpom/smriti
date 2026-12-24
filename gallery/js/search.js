@@ -16,6 +16,7 @@ const MAX_WORDS = 12;
 const MAX_TERM = 40;
 
 const FILLER = new Set(['a', 'an', 'and', 'at', 'from', 'in', 'of', 'on', 'the', 'with', 'image', 'images', 'photo', 'photos', 'pic', 'pics', 'picture', 'pictures']);
+const SHORT_NUMBER = /^\p{N}{1,2}$/u;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
 // The same word written differently: as good as an exact match.
@@ -197,7 +198,7 @@ function expand(index, word) {
   }
 
   // A short number matches too many days and years to be worth completing.
-  if (!/^\p{N}{1,2}$/u.test(word)) {
+  if (!SHORT_NUMBER.test(word)) {
     addPrefixed(word, FACTOR.prefix);
     if (stem !== word) addPrefixed(stem, FACTOR.prefix);
   }
@@ -244,12 +245,17 @@ function parseQuery(q) {
 }
 
 // doc -> the best { entry, value } for one query word.
-function matchDocs(index, found) {
+// With noDays, a short number ("class 5") is not read as the day of a date.
+function matchDocs(index, found, noDays) {
   const hits = new Map();
   for (const [word, factor] of found) {
     const { docs, ents } = index.terms.get(word);
+    const skipDates = noDays && SHORT_NUMBER.test(word);
     for (let i = 0; i < docs.length; i++) {
-      const entry = index.docs[docs[i]].entries[ents[i]];
+      const { entries } = index.docs[docs[i]];
+      let entry = entries[ents[i]];
+      if (skipDates && entry.type === 'date') entry = entries.find((e) => e.type !== 'date' && e.tokens.includes(word));
+      if (!entry) continue;
       const value = WEIGHT[entry.type] * factor;
       const old = hits.get(docs[i]);
       if (!old || value > old.value) hits.set(docs[i], { entry, value });
@@ -261,7 +267,8 @@ function matchDocs(index, found) {
 const isAdjacent = (entries, first, second) => entries.some((e) => e.tokens.some((t, i) => i > 0 && second.has(t) && first.has(e.tokens[i - 1])));
 
 function wordResults(index, expanded) {
-  const perWord = expanded.map((x) => matchDocs(index, x.found));
+  const dated = expanded.some((x) => [...x.found.keys()].some((w) => MONTHS.includes(w) || /^\d{4}$/.test(w)));
+  const perWord = expanded.map((x) => matchDocs(index, x.found, !dated));
   const smallest = perWord.reduce((a, b) => (b.size < a.size ? b : a));
   const results = [];
   for (const doc of smallest.keys()) {
