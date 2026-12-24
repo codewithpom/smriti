@@ -14,6 +14,7 @@ import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
 import { hub, playerName } from './live.js';
 import { lounge, mountLoungeBar } from './voice-lounge.js';
+import { enterFullscreen } from './games/shell.js';
 
 const SITE = 'RKMV Gallery';
 const views = { discover, gallery, people, person, friends, places, review };
@@ -204,6 +205,11 @@ function closeToast() {
   toast?.remove();
   toast = null;
 }
+// Called from the tap itself, or the browser refuses full screen.
+function joinInvite() {
+  enterFullscreen();
+  closeToast();
+}
 function showInvite({ table }) {
   const hash = `#/games/${encodeURIComponent(table.id)}`;
   if (location.hash === hash) return;
@@ -211,7 +217,7 @@ function showInvite({ table }) {
   const who = table.from ? playerName(table.from) : 'Someone';
   toast = el('div', { class: 'toast', role: 'status' },
     el('span', { text: `${who} invited you to a game.` }),
-    el('a', { class: 'btn btn-primary', href: hash, onclick: closeToast }, 'Join'),
+    el('a', { class: 'btn btn-primary', href: hash, onclick: joinInvite }, 'Join'),
     el('button', { type: 'button', class: 'btn btn-quiet', onclick: closeToast }, 'Dismiss'));
   document.body.append(toast);
 }

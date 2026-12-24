@@ -2,10 +2,11 @@
 import { hub, openTable, playerName } from '../live.js';
 import { store } from '../store.js';
 import { el } from '../util.js';
-import { avatar, flyReaction, reduced, REACTIONS, sound, stamp, sticker } from '../games/fx.js';
+import { avatar, buzz, duck, flyReaction, quiet, reduced, REACTIONS, sound, sticker } from '../games/fx.js';
 import * as history from './game-history.js';
 import { canFullscreen, closeSheets, enterFullscreen, keepAwake, leaveFullscreen, onFullscreen, openSheet, toggleFullscreen } from '../games/shell.js';
-import { createVoice } from '../voice.js';
+import { openVoice } from '../voice.js';
+import { lounge, loungeCard, voiceControls } from '../voice-lounge.js';
 import { art, face, gameName, META, muteButton, TEAM_NAMES } from './game-history.js';
 
 const LOAD = {
@@ -18,6 +19,16 @@ const LOAD = {
 // Seconds per turn, only used to size the countdown ring.
 const TURN_SECONDS = { handcricket: 30, chess: 180, ludo: 30, uno: 45, penfight: 45 };
 const FINISHED_LINGER_MS = 60000;
+// The least the result panel waits, so it never tells the end before the board has shown the last move.
+const END_DELAY_MS = { handcricket: 2800, chess: 1200, ludo: 1800, uno: 1200, penfight: 1500 };
+const STILL_END_DELAY_MS = { handcricket: 900, chess: 400, ludo: 500, uno: 400, penfight: 500 };
+// After that it also waits while the board is marked `.is-revealing`, up to this long.
+const REVEAL_LIMIT_MS = 8000;
+const REVEAL_CHECK_MS = 200;
+const REASONS = { resign: 'by resignation', timeout: 'time ran out', forfeit: 'by forfeit' };
+const LAST_SECONDS = 5;
+// A rematch that everyone here asked for and that has not started after this long can be asked for again.
+const REMATCH_WAIT_MS = 5000;
 const TAGLINES = {
   handcricket: 'Show fingers, score runs',
   chess: 'The long game',
@@ -45,11 +56,21 @@ const TABLE_ERRORS = {
   not_host: 'Only the host can do that.',
   team_full: 'That side is full.',
   team_empty: 'Both sides need at least one player.',
-  voice_muted: 'You are muted and cannot talk.',
   bad_message: 'That did not work. Try again.',
 };
 
 const hostUid = (host) => host?.uid ?? host;
+
+// The way back after a game table took the voice place. `tableVoiceInUse()` hides it while the table still has it.
+function backToRoom(tableVoiceInUse = () => false) {
+  const node = el('div', { class: 'lb-actions lb-center lb-back-room' },
+    el('button', { type: 'button', class: 'lb-btn is-plain', onclick: () => lounge.returnFromTable() }, 'Back to the voice room'));
+  const draw = () => {
+    node.hidden = !lounge.canReturn || tableVoiceInUse();
+  };
+  draw();
+  return { node, draw, off: lounge.onChange(draw) };
+}
 
 // What the lobby keeps while you are away at a table.
 let lastTab = 'play';
@@ -382,7 +403,7 @@ function mountLobby(host, ctx) {
   const inviteCount = el('span', { class: 'lb-badge' });
   const panelContent = {
     play: [deck, dots, options, error, playBar],
-    live: [tables],
+    live: [loungeCard(), tables],
     ranks: [
       el('div', { class: 'lb-wallet' }, coins, el('a', { class: 'lb-btn is-plain', href: '#/games/history' }, '📜 History')),
       chips,
@@ -419,10 +440,13 @@ function mountLobby(host, ctx) {
   }
 
   const content = el('div', { class: 'lb-panels' }, panels);
+  const back = backToRoom();
+  offs.push(back.off);
   host.append(el('div', { class: 'games lb gm-lobby' },
     el('h1', { class: 'sr-only', text: 'Games' }),
     el('div', { class: 'lb-top' }, tabList, muteButton()),
     el('div', { class: 'live-notice' }, notice, retry),
+    back.node,
     content));
 
   function renderStatus() {
@@ -484,60 +508,6 @@ function mountLobby(host, ctx) {
   };
 }
 
-// ---- voice at a table: the list of who is talking and the buttons, shown in a sheet
-
-function tableVoice({ send, onChange }) {
-  let gone = false;
-  let drawn = null;
-  const panel = el('div', { class: 'lb-voice', role: 'group', 'aria-label': 'Voice' });
-  const voice = createVoice({ send, uid: () => hub.state.me?.uid, onChange: () => render() });
-  const button = (text, onclick, plain) => el('button', { type: 'button', class: plain ? 'lb-btn is-plain' : 'lb-btn', onclick }, text);
-
-  function note() {
-    if (voice.error === 'mic') return 'Allow the microphone to join voice.';
-    if (voice.error === 'unsupported') return 'This device cannot use voice.';
-    if (voice.error === 'full') return 'Voice is full.';
-    const lost = voice.peers.filter((peer) => voice.failed.has(peer.uid)).map((peer) => playerName(peer));
-    if (voice.joined && lost.length) return `Could not connect to ${lost.join(', ')}.`;
-    if (voice.joined && voice.peers.length < 2) return 'Only you so far.';
-    return '';
-  }
-
-  function render() {
-    if (gone) return;
-    const me = hub.state.me?.uid;
-    const text = note();
-    // Rebuilt only when something other than who is talking changes, so a tap is never lost to a redraw.
-    const key = JSON.stringify([voice.joined, voice.muted, voice.peers.map((peer) => [peer.uid, peer.muted, playerName(peer)]), text]);
-    if (key !== drawn) {
-      drawn = key;
-      const actions = voice.joined
-        ? [button(voice.muted ? 'Unmute' : 'Mute', () => voice.setMuted(!voice.muted)), button('Leave voice', () => voice.leave(), true)]
-        : [button('Join voice', () => voice.join())];
-      const people = voice.peers.map((peer) => el('span', { class: 'lb-voice-peer', 'data-uid': peer.uid },
-        peer.uid === me ? 'You' : playerName(peer), peer.muted ? el('span', { role: 'img', 'aria-label': 'Muted', text: ' 🔇' }) : null));
-      panel.replaceChildren(...actions, ...people, text ? el('span', { class: 'lb-small', role: 'status', text }) : '');
-      onChange();
-    }
-    const talking = voice.speaking;
-    for (const chip of panel.querySelectorAll('[data-uid]')) chip.classList.toggle('is-speaking', talking.has(chip.dataset.uid));
-  }
-
-  return {
-    panel,
-    render,
-    get joined() { return voice.joined; },
-    get count() { return voice.peers.length; },
-    handle: (msg) => voice.handle(msg),
-    reconnected: () => voice.reconnected(),
-    leave: () => voice.leave(),
-    destroy() {
-      gone = true;
-      voice.destroy();
-    },
-  };
-}
-
 // ---- one table: top bar, turn strip, the board filling what is left, and the thumb row
 
 function mountTable(host, ctx, id) {
@@ -547,7 +517,14 @@ function mountTable(host, ctx, id) {
   let loading = false;
   let gone = false;
   let finished = false;
-  let celebrated = false;
+  let resultHeld = false; // the panel waits for the board to show the end
+  let holding = null;
+  let voteStuck = false;
+  let stuckTimer = null;
+  let wasMine = null;
+  let plainTitle = null; // the tab's own title while it says it is your turn
+  let tickedSecond = 0;
+  let joiningVoice = false;
   let ticker = null;
   let lingering = null;
   let cooling = null;
@@ -580,6 +557,8 @@ function mountTable(host, ctx, id) {
     el('div', { class: 'gm-notes' }, el('div', { class: 'live-notice' }, notice, retry, replayLink), error));
   const banner = el('div', { class: 'lb-result', role: 'status', hidden: true });
   const controls = el('div', { class: 'lb-actions lb-center' });
+  const shareNote = el('p', { class: 'lb-small lb-share-note', role: 'status' });
+  const shareButton = el('button', { type: 'button', class: 'lb-btn is-plain', onclick: share }, 'Share');
   const thumb = el('div', { class: 'gm-thumb' }, banner, controls);
 
   // ---- sheets
@@ -612,10 +591,11 @@ function mountTable(host, ctx, id) {
       },
     }, mark, name, count);
     const item = {
+      id: label,
       button,
       run,
       set(next) {
-        if (next.glyph !== undefined) mark.textContent = next.glyph;
+        if (next.glyph !== undefined) mark.replaceChildren(next.glyph);
         if (next.label !== undefined) name.textContent = next.label;
         if (next.badge !== undefined) count.textContent = next.badge || '';
         button.setAttribute('aria-label', count.textContent ? `${name.textContent}, ${count.textContent}` : name.textContent);
@@ -633,11 +613,67 @@ function mountTable(host, ctx, id) {
       onclick: () => react(reaction.id),
     }, el('span', { class: 'lb-react-face', 'aria-hidden': 'true' }, reaction.face instanceof Node ? reaction.face.cloneNode(true) : reaction.face), el('span', { text: reaction.label }))));
   const reactTool = tool('😀', 'Reactions', () => showSheet('Reactions', reactions));
-  const voice = tableVoice({ send: (obj) => socket.send(obj), onChange: () => {
+
+  // ---- voice
+
+  const talk = openVoice({ send: (obj) => socket.send(obj), uid: () => hub.state.me?.uid, onChange: voiceChanged });
+  // Only one voice place is used at a time, so the common room is left before the table's voice is joined.
+  const joinTalk = talk.join;
+  talk.join = () => {
+    lounge.pauseForTable();
+    joiningVoice = true;
+    backRoom.draw();
+    return joinTalk().finally(() => {
+      joiningVoice = false;
+      voiceChanged();
+    });
+  };
+  const voicePanel = voiceControls(talk, { players: () => table?.players.filter(Boolean) ?? [] });
+  // The panel's mic button holds the state, also while the microphone is being asked for.
+  const panelMic = voicePanel.querySelector('.voice-mic');
+  const openVoiceSheet = () => showSheet('Voice', voicePanel);
+  // Away from the sheet, one tap on the bar's button mutes and unmutes. Hold to talk needs the sheet.
+  const voiceTool = tool('', 'Voice', () => {
+    if (talk.joined && !talk.hold) panelMic.click();
+    else openVoiceSheet();
+  });
+  voiceTool.button.classList.add('voice-mic');
+  const voiceRow = el('button', {
+    type: 'button',
+    class: 'lb-btn is-plain',
+    hidden: true,
+    onclick: () => {
+      openPanels.get('More')?.close();
+      openVoiceSheet();
+    },
+  }, '🎙️ Voice controls');
+
+  function drawVoiceTool() {
+    const state = panelMic.dataset.state;
+    let label = 'Voice';
+    if (talk.joined && !talk.hold) label = panelMic.getAttribute('aria-label');
+    else if (state === 'blocked') label = 'Voice. Microphone blocked';
+    voiceTool.button.dataset.state = state;
+    voiceTool.button.classList.toggle('is-speaking', panelMic.classList.contains('is-speaking'));
+    voiceTool.set({ glyph: panelMic.querySelector('svg').cloneNode(true), label, badge: talk.peers.length });
+  }
+  const backRoom = backToRoom(() => talk.joined || joiningVoice);
+  offs.push(backRoom.off);
+  thumb.append(backRoom.node);
+
+  const micWatch = new MutationObserver(drawVoiceTool);
+  micWatch.observe(panelMic, { attributes: true, childList: true });
+
+  function voiceChanged() {
+    voicePanel.update();
     drawVoiceTool();
+    voiceRow.hidden = !talk.joined;
+    duck(talk.joined && talk.speaking.size > 0);
+    backRoom.draw();
+    layoutTools();
     closeWhenIdle();
-  } });
-  const voiceTool = tool('🎙️', 'Voice', () => showSheet('Voice', voice.panel));
+  }
+
   const fullTool = tool('⛶', 'Full screen', toggleFullscreen);
   const moreTool = tool('⋯', 'More', () => {
     confirming = false;
@@ -654,6 +690,7 @@ function mountTable(host, ctx, id) {
   const matchLink = el('a', { class: 'lb-btn is-plain', href: `#/games/history/${encodeURIComponent(id)}`, hidden: true }, '📜 See the match');
   const more = el('div', { class: 'gm-more' },
     overflow, watching,
+    voiceRow,
     el('div', { class: 'lb-actions' }, copy, matchLink, el('a', { class: 'lb-btn is-plain', href: '#/games/history' }, 'All matches'), muteButton()),
     linkNote, resignBox);
 
@@ -674,16 +711,16 @@ function mountTable(host, ctx, id) {
     if (!closed) items.push(voiceTool);
     if (canFullscreen) items.push(fullTool);
     const room = wide.matches ? 4 : 3;
-    const key = `${room}:${items.map((item) => item.button.getAttribute('aria-label').split(',')[0]).join()}`;
+    // While you are in voice its button never goes into "More".
+    if (talk.joined && items.indexOf(voiceTool) >= room) {
+      items.splice(items.indexOf(voiceTool), 1);
+      items.splice(room - 1, 0, voiceTool);
+    }
+    const key = `${room}:${items.map((item) => item.id).join()}`;
     if (key === toolsKey) return;
     toolsKey = key;
     tools.replaceChildren(...items.slice(0, room).map((item) => item.button), moreTool.button);
     overflow.replaceChildren(...items.slice(room).map((item) => item.button));
-  }
-
-  function drawVoiceTool() {
-    voiceTool.button.classList.toggle('is-on', voice.joined);
-    voiceTool.set({ badge: voice.count });
   }
 
   // For the board renderer: extra sheets and their badges.
@@ -752,6 +789,8 @@ function mountTable(host, ctx, id) {
     layoutTools();
   }
 
+  const isMine = () => table?.status === 'playing' && table.you != null && (table.turn || []).includes(table.you);
+
   function tick() {
     const live = table?.status === 'playing' && !!table.deadline;
     ring.hidden = !live;
@@ -761,7 +800,33 @@ function mountTable(host, ctx, id) {
     ringLeft.style.strokeDashoffset = String(100 - Math.min(100, (ms / span.total) * 100));
     ringText.textContent = left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : String(left);
     ring.classList.toggle('is-low', left <= 10);
+    const last = isMine() && left > 0 && left <= LAST_SECONDS;
+    ring.classList.toggle('is-last', last);
+    if (last && left !== tickedSecond && !document.hidden) sound('clock');
+    tickedSecond = left;
     ring.setAttribute('aria-label', `${left} seconds left`);
+  }
+
+  // A hidden tab says it is your turn until you look or the turn ends.
+  function syncTitle() {
+    if (document.hidden && isMine()) {
+      plainTitle ??= document.title;
+      document.title = `Your turn! ${gameName(table.game)}`;
+    } else if (plainTitle !== null) {
+      document.title = plainTitle;
+      plainTitle = null;
+    }
+  }
+
+  function nudge() {
+    if (!document.hidden) {
+      if (table.game === 'uno') return; // its board plays its own turn sound
+      // In hand cricket both players pick on every ball: no sound while you are in the thick of it.
+      const ball = table.game === 'handcricket' ? table.view?.log?.at(-1) : null;
+      if (ball && (ball.striker === table.you || ball.bowler === table.you)) return;
+    }
+    sound('turn');
+    buzz('turn');
   }
 
   function syncTicker() {
@@ -771,7 +836,7 @@ function mountTable(host, ctx, id) {
       span = { deadline: table.deadline, total: Math.max(usual, table.deadline - Date.now()) };
     }
     const needed = table?.status === 'playing' && !!table.deadline && !document.hidden;
-    if (needed && !ticker) ticker = setInterval(tick, 1000);
+    if (needed && !ticker) ticker = setInterval(tick, 250);
     if (!needed && ticker) {
       clearInterval(ticker);
       ticker = null;
@@ -904,14 +969,74 @@ function mountTable(host, ctx, id) {
     }
   }
 
+  // `headline` names the winner for everyone; `text` is what this viewer reads.
   function outcome(result) {
     const winners = result.winners || [];
-    if (result.draw) return { text: 'Draw!', word: 'DEAD HEAT', tone: 'gold', meme: 'bro' };
-    if (table.you != null && winners.includes(table.you)) return { text: 'You won! 🎉', word: 'HUGE W', tone: 'good', meme: 'clutch' };
-    const names = winners.map(nameOf).join(' & ');
-    const text = names ? `${names} won` : 'Game over';
-    if (table.you != null && names) return { text, word: 'BIG L', tone: 'bad', meme: 'rip' };
-    return { text, word: 'GG', tone: 'gold', meme: 'gg' };
+    if (result.draw) return { headline: 'Draw', text: 'Draw!', meme: 'bro' };
+    const team = table.players[winners[0]]?.team;
+    const names = team === 0 || team === 1 ? TEAM_NAMES[team] : winners.map(nameOf).join(' & ');
+    const headline = names ? `${names} won` : 'Game over';
+    if (table.you != null && winners.includes(table.you)) return { headline, text: 'You won! 🎉', meme: 'clutch' };
+    return { headline, text: headline, meme: table.you != null && names ? 'rip' : 'gg' };
+  }
+
+  // How the match ended, in plain words. Nothing for an ordinary win.
+  function reasonWords(result) {
+    if (table.game === 'chess' && table.view?.history?.at(-1)?.endsWith('#')) return 'by checkmate';
+    return REASONS[result.reason] ?? '';
+  }
+
+  // What the share picture says about the match: the two or more sides with their scores, and its length.
+  function shareOptions() {
+    const { view, options = {}, result } = table;
+    const winners = result.winners || [];
+    const teams = table.players.some((player) => player?.team === 0 || player?.team === 1);
+    const seats = table.players.map((player, seat) => (player ? seat : null)).filter((seat) => seat !== null);
+    const lines = [];
+    let sides;
+    if (table.game === 'handcricket') {
+      lines.push(`${options.overs ?? view.overs} overs, ${options.wickets ?? view.wickets} wickets`);
+    } else if (table.game === 'uno' && view.options?.rounds > 1) {
+      lines.push(`First to ${view.options.rounds} rounds`);
+    } else if (table.game === 'chess' && view.history?.length) {
+      lines.push(`${Math.ceil(view.history.length / 2)} moves`);
+    } else if (table.game === 'penfight' && view.flicks) {
+      lines.push(`${view.flicks} flicks`);
+    }
+    if (reasonWords(result)) lines.push(reasonWords(result));
+    if (teams) {
+      sides = TEAM_NAMES.map((name, team) => {
+        const innings = view?.card?.innings?.find((one) => one.team === team);
+        return { name, score: innings ? `${innings.runs}/${innings.wickets}` : '', won: winners.some((seat) => table.players[seat]?.team === team) };
+      });
+    } else {
+      const score = (seat) => {
+        if (table.game === 'chess') return result.draw ? '½' : String(Number(winners.includes(seat)));
+        if (table.game === 'ludo') return `${view.tokens[seat].filter((position) => position >= 56).length} of 4 home`;
+        if (table.game === 'uno') return view.options.rounds > 1 ? String(view.roundWins[seat]) : `${view.counts[seat]} cards left`;
+        return '';
+      };
+      sides = seats.map((seat) => ({ name: nameOf(seat), score: view ? score(seat) : '', won: winners.includes(seat) }));
+    }
+    return {
+      game: table.game,
+      title: outcome(result).headline,
+      lines: lines.slice(0, 3),
+      sides,
+      url: `${location.origin}${location.pathname}#/games/history/${encodeURIComponent(id)}`,
+    };
+  }
+
+  async function share() {
+    shareButton.disabled = true;
+    shareNote.textContent = '';
+    try {
+      const { shareResult } = await import('../games/share-card.js');
+      if (await shareResult(shareOptions()) === 'saved') shareNote.textContent = 'Picture saved';
+    } catch {
+      shareNote.textContent = 'The picture could not be shared.';
+    }
+    shareButton.disabled = false;
   }
 
   // Someone has asked for a rematch and it can still happen: somebody here has yet to answer, or two or more
@@ -923,40 +1048,78 @@ function mountTable(host, ctx, id) {
     return here.some((seat) => !votes.includes(seat)) || here.filter((seat) => votes.includes(seat)).length > 1;
   }
 
+  // The vote did not get through, or nothing came of it: the button can be tapped again.
+  function voteFailed() {
+    if (!table?.rematch?.includes(table.you)) return;
+    voteStuck = true;
+    renderResult();
+  }
+
   function renderResult() {
-    const result = table.status === 'finished' ? table.result : null;
+    const result = table?.status === 'finished' && !resultHeld ? table.result : null;
     banner.hidden = !result;
     if (!result) return;
     const votes = table.rematch ?? [];
     const voted = table.you != null && votes.includes(table.you);
     const canVote = table.you != null && !closed;
     const names = votes.map((seat) => (seat === table.you ? 'You' : nameOf(seat)));
-    const key = JSON.stringify([canVote, voted, names]);
-    const end = outcome(result);
-    if (key !== resultKey) {
-      resultKey = key;
-      banner.replaceChildren(
-        sticker(end.meme),
-        el('div', { class: 'lb-result-text' },
-          el('h2', { text: end.text }),
-          result.reason ? el('p', { class: 'lb-small', text: String(result.reason).replace(/_/g, ' ') }) : null),
-        names.length ? el('p', { class: 'lb-voters', text: `Wants a rematch: ${names.join(', ')}` }) : '',
-        el('div', { class: 'lb-actions lb-center' },
-          canVote ? el('button', {
-            type: 'button',
-            class: 'lb-btn is-big',
-            disabled: voted,
-            onclick: () => {
-              enterFullscreen();
-              send({ t: 'rematch' });
-            },
-          }, voted ? 'Waiting…' : '🔁 Rematch') : '',
-          el('a', { class: 'lb-btn is-plain', href: '#/games' }, 'Lobby')));
+    const waiting = voted && !voteStuck;
+    // Once everyone still here has voted the new table is due at once.
+    if (waiting && canVote && table.players.every((player, seat) => !player?.online || votes.includes(seat))) {
+      stuckTimer ||= setTimeout(voteFailed, REMATCH_WAIT_MS);
+    } else {
+      clearTimeout(stuckTimer);
+      stuckTimer = null;
     }
-    if (celebrated) return;
-    celebrated = true;
-    // Each board plays the win or lose sound and confetti itself; chess and ludo also stamp the result.
-    if (!['chess', 'ludo'].includes(table.game)) stamp(stage, end.word, end.tone);
+    const reason = reasonWords(result);
+    const key = JSON.stringify([canVote, voted, waiting, names, reason]);
+    if (key === resultKey) return;
+    resultKey = key;
+    const end = outcome(result);
+    let label = '🔁 Rematch';
+    if (voted) label = waiting ? 'Waiting…' : '🔁 Try again';
+    banner.replaceChildren(
+      sticker(end.meme),
+      el('div', { class: 'lb-result-text' },
+        el('h2', { text: end.text }),
+        reason ? el('p', { class: 'lb-small', text: reason }) : null),
+      names.length ? el('p', { class: 'lb-voters', text: `Wants a rematch: ${names.join(', ')}` }) : '',
+      el('div', { class: 'lb-actions lb-center' },
+        canVote ? el('button', {
+          type: 'button',
+          class: 'lb-btn is-big',
+          disabled: waiting,
+          onclick: () => {
+            enterFullscreen();
+            voteStuck = false;
+            clearTimeout(stuckTimer);
+            stuckTimer = null;
+            send({ t: 'rematch' });
+            if (error.textContent) voteStuck = true;
+            renderResult();
+          },
+        }, label) : '',
+        shareButton,
+        el('a', { class: 'lb-btn is-plain', href: '#/games' }, 'Lobby')),
+      shareNote);
+  }
+
+  // Called once, when the match ends in front of you. The panel takes height, so the board must be done first.
+  function holdResult() {
+    const { reason } = table.result ?? {};
+    // After a resignation or a timeout there is no last move to give away.
+    const lastMove = reason === 'win' || reason === 'draw';
+    const started = Date.now();
+    const check = () => {
+      if (boardHost.querySelector('.is-revealing') && Date.now() - started < REVEAL_LIMIT_MS) {
+        holding = setTimeout(check, REVEAL_CHECK_MS);
+        return;
+      }
+      resultHeld = false;
+      render();
+    };
+    resultHeld = true;
+    holding = setTimeout(check, lastMove ? (reduced() ? STILL_END_DELAY_MS : END_DELAY_MS)[table.game] : 0);
   }
 
   function renderResults() {
@@ -1028,10 +1191,13 @@ function mountTable(host, ctx, id) {
       icon.replaceChildren(art(table.game, 'lb-mini-art'));
       root.classList.add(`lb-on-${table.game}`);
     }
-    const mine = table.status === 'playing' && table.you != null && (table.turn || []).includes(table.you);
+    const mine = isMine();
     // The result takes the strip's place once the game is over.
-    strip.hidden = table.status === 'finished';
-    if (!strip.hidden) turnLine.textContent = turnText(mine);
+    strip.hidden = table.status === 'finished' && !resultHeld;
+    if (table.status !== 'finished') turnLine.textContent = turnText(mine);
+    if (mine && wasMine === false) nudge();
+    wasMine = mine;
+    syncTitle();
     root.classList.toggle('is-my-turn', mine);
     root.classList.toggle('is-playing', table.status === 'playing');
     keepAwake(table.status !== 'finished');
@@ -1046,7 +1212,7 @@ function mountTable(host, ctx, id) {
   // A finished table stays open briefly for the GG reactions, then its socket is closed to save requests.
   // People still talking, or a rematch still being decided, keep it open.
   function closeWhenIdle() {
-    if (lingerOver && !closed && !voice.joined && !voteOpen()) closeTable();
+    if (lingerOver && !closed && !talk.joined && !voteOpen()) closeTable();
   }
 
   function linger() {
@@ -1060,7 +1226,7 @@ function mountTable(host, ctx, id) {
 
   function closeTable() {
     closed = true;
-    voice.leave();
+    talk.leave();
     socket.close();
     openPanels.get('Voice')?.close();
     showReactions(false);
@@ -1068,12 +1234,14 @@ function mountTable(host, ctx, id) {
   }
 
   function onMessage(msg) {
-    if (msg.t === 'voice' || msg.t === 'voice.signal' || (msg.t === 'error' && msg.code === 'voice_full')) {
-      voice.handle(msg);
+    if (msg.t.startsWith('voice') || (msg.t === 'error' && msg.code?.startsWith('voice_'))) {
+      talk.handle(msg);
       closeWhenIdle();
     } else if (msg.t === 'state') {
+      const before = table?.status;
       table = msg;
       error.textContent = '';
+      if (before === 'playing' && table.status === 'finished' && !document.hidden) holdResult();
       if (table.you != null && hub.state.invites.some((invite) => invite.id === id)) hub.dismissInvite(id);
       render();
       if (table.status === 'finished') {
@@ -1086,13 +1254,18 @@ function mountTable(host, ctx, id) {
       flyReaction(stage, msg.r, playerName(msg.by));
     } else if (msg.t === 'error') {
       error.textContent = TABLE_ERRORS[msg.code] || TABLE_ERRORS.bad_message;
+      voteFailed();
     }
   }
 
   function onStatus(status) {
     replayLink.hidden = true;
-    if (status === 'open') voice.reconnected();
-    else if (status === 'private' || status === 'unavailable') voice.leave();
+    if (status === 'open') {
+      talk.reconnected();
+    } else {
+      voteFailed();
+      if (status === 'private' || status === 'unavailable') talk.leave();
+    }
     if (finished) {
       notice.textContent = '';
       retry.hidden = true;
@@ -1109,14 +1282,17 @@ function mountTable(host, ctx, id) {
   }
 
   search.addEventListener('input', renderResults);
-  voice.render();
+  drawVoiceTool();
   layoutTools();
   wide.addEventListener('change', layoutTools);
   offs.push(onFullscreen((on) => {
     fullTool.set({ label: on ? 'Leave full screen' : 'Full screen' });
     layoutTools();
   }));
-  const onVisible = () => syncTicker();
+  const onVisible = () => {
+    syncTicker();
+    syncTitle();
+  };
   document.addEventListener('visibilitychange', onVisible);
   offs.push(
     hub.on('hello', () => {
@@ -1142,12 +1318,18 @@ function mountTable(host, ctx, id) {
       clearInterval(ticker);
       clearTimeout(lingering);
       clearTimeout(cooling);
+      clearTimeout(holding);
+      clearTimeout(stuckTimer);
       document.removeEventListener('visibilitychange', onVisible);
+      if (plainTitle !== null) document.title = plainTitle;
       wide.removeEventListener('change', layoutTools);
       offs.forEach((off) => off());
-      voice.destroy();
+      micWatch.disconnect();
+      talk.destroy();
+      duck(false);
       socket.close();
       renderer?.destroy();
+      quiet();
       closeSheets();
       keepAwake(false);
       // A rematch goes straight to the next table and stays full screen.

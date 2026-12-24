@@ -692,6 +692,21 @@ body:has(.gm-table) > .topbar {
 .gm-tools .lb-icon {
   position: relative;
 }
+.gm-tools .voice-mic {
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+.gm-tools .voice-mic svg {
+  width: 22px;
+  height: 22px;
+}
+/* Ink on white like its neighbours, in both themes. Off has a dashed edge, muted a struck-out mic. */
+.gm-tools .voice-mic:is([data-state="off"], [data-state="muted"], [data-state="asking"]) {
+  border-color: var(--lb-ink);
+  background: #fff;
+  color: var(--lb-ink);
+}
 .gm-tools .lb-tool-label {
   display: none;
 }
@@ -706,6 +721,9 @@ body:has(.gm-table) > .topbar {
 }
 .gm-rows:empty {
   display: none;
+}
+.gm-rows .voice-mic {
+  border-radius: 14px;
 }
 .gm-rows .lb-icon {
   justify-content: flex-start;
@@ -777,6 +795,9 @@ body:has(.gm-table) > .topbar {
 }
 .lb-ring.is-low {
   animation: lb-pulse 1s infinite;
+}
+.lb-ring.is-last {
+  animation: lb-last 0.5s infinite;
 }
 /* The rotated ring is its own layer; the seconds have to sit above it. */
 .lb-ring b {
@@ -947,9 +968,30 @@ body:has(.gm-table) > .topbar {
   grid-column: 1 / -1;
   margin: 2px 0 4px;
 }
+.lb-result .lb-actions {
+  gap: 8px;
+}
+/* Rematch, Share and Lobby share one row from 360px up. */
+.lb-result .lb-btn {
+  padding: 0 12px;
+}
 .lb-result .lb-btn.is-big {
   min-height: 48px;
-  padding: 0 20px;
+  padding: 0 16px;
+}
+.lb-share-note {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+.lb-share-note:empty {
+  display: none;
+}
+.gm-thumb .lb-back-room {
+  margin: 6px 0;
+}
+.lb-panel-live .lounge-card {
+  flex: none;
+  margin: 0;
 }
 
 /* sheets */
@@ -1194,6 +1236,9 @@ html:has(.gm-sheet[open]) {
 @keyframes lb-pulse {
   50% { transform: scale(1.08); }
 }
+@keyframes lb-last {
+  50% { transform: scale(1.22); }
+}
 @keyframes lb-glow {
   0%, 100% { box-shadow: 0 0 0 0 rgb(255 196 0 / 0.9); }
   60% { box-shadow: 0 0 0 10px rgb(255 196 0 / 0); }
@@ -1225,29 +1270,7 @@ html:has(.gm-sheet[open]) {
   margin-inline: auto;
 }
 
-/* Voice bar and online dot */
-.lb-voice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.lb-voice[hidden] {
-  display: none;
-}
-.lb-voice-peer {
-  padding: 4px 10px;
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--g-card);
-}
-.lb-voice-peer.is-speaking {
-  border-color: var(--g-lime);
-}
-.lb .lb-icon.is-on {
-  outline: 3px solid var(--g-lime);
-}
+/* online dot */
 .lb-dot-host {
   position: relative;
   display: inline-flex;
