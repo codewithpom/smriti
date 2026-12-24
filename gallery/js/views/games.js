@@ -3,6 +3,7 @@ import { hub, openTable, playerName } from '../live.js';
 import { store } from '../store.js';
 import { el } from '../util.js';
 import { avatar, buzz, duck, flyReaction, quiet, reduced, REACTIONS, sound, sticker } from '../games/fx.js';
+import { captionFor } from '../games/captions.js';
 import * as history from './game-history.js';
 import { canFullscreen, closeSheets, enterFullscreen, keepAwake, leaveFullscreen, onFullscreen, openSheet, toggleFullscreen } from '../games/shell.js';
 import { openVoice } from '../voice.js';
@@ -1072,6 +1073,7 @@ function mountTable(host, ctx, id) {
       stuckTimer = null;
     }
     const reason = reasonWords(result);
+    const caption = captionFor(table);
     const key = JSON.stringify([canVote, voted, waiting, names, reason]);
     if (key === resultKey) return;
     resultKey = key;
@@ -1082,7 +1084,8 @@ function mountTable(host, ctx, id) {
       sticker(end.meme),
       el('div', { class: 'lb-result-text' },
         el('h2', { text: end.text }),
-        reason ? el('p', { class: 'lb-small', text: reason }) : null),
+        reason ? el('p', { class: 'lb-small', text: reason }) : null,
+        caption ? el('p', { class: 'lb-small lb-joke', text: caption }) : null),
       names.length ? el('p', { class: 'lb-voters', text: `Wants a rematch: ${names.join(', ')}` }) : '',
       el('div', { class: 'lb-actions lb-center' },
         canVote ? el('button', {
@@ -1194,7 +1197,8 @@ function mountTable(host, ctx, id) {
     const mine = isMine();
     // The result takes the strip's place once the game is over.
     strip.hidden = table.status === 'finished' && !resultHeld;
-    if (table.status !== 'finished') turnLine.textContent = turnText(mine);
+    // While the board still plays the last move nobody is to move, and the ending is not given away.
+    turnLine.textContent = table.status === 'finished' ? 'Watch this…' : turnText(mine);
     if (mine && wasMine === false) nudge();
     wasMine = mine;
     syncTitle();

@@ -956,6 +956,10 @@ body:has(.gm-table) > .topbar {
 .lb-result h2 {
   font-size: 20px;
 }
+.lb-joke {
+  color: var(--lb-ink);
+  font-weight: 700;
+}
 .lb-voters {
   grid-column: 1 / -1;
   overflow: hidden;
