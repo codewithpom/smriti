@@ -78,7 +78,8 @@ Use `--set photos` with `verify`, `list` and `restore` too.
 GitHub keeps its own copy of the password secret, which cannot be read back but can be used. In the
 repository open **Actions > Encrypted backup to Google Drive > Run workflow**, then choose
 `verify` to test the newest backup or `restore` to unpack it into `restored/<time>/` in the
-private storage. Live files are never overwritten. This does not replace saving the password:
+private storage. Live files are never overwritten. Delete `restored/` when you are done: it is a full
+copy, including photos that were removed from the site after the backup. This does not replace saving the password:
 it stops working if the repository or its secrets are deleted.
 
 ## Check and restore on a PC

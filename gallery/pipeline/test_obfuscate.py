@@ -40,6 +40,22 @@ class ObfuscateTest(unittest.TestCase):
             obfuscate.build(src, other, b"z" * 32)
             self.assertNotEqual(photos["web"], json.loads((other / "data/photos.json").read_text())[0]["web"])
 
+    def test_text_that_looks_like_a_path_never_publishes_a_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d, "src"), Path(d, "out")
+            for sub in ("data", "img/web", "secret"):
+                (src / sub).mkdir(parents=True)
+            (src / "secret/key.txt").write_text("k")
+            (src / "secret/key.png").write_text("k")
+            (src / "img/web/p1.webp").write_bytes(b"web")
+            crafted = ["img/../secret/key.txt", "img/../secret/key.png", "img/web/../../secret/key.png", "img//../secret/key.png",
+                       "img/..\\secret\\key.png", "img/../data/photos.json", "img/web"]
+            (src / "data/photos.json").write_text(json.dumps([{"id": "p1", "web": "img/web/p1.webp", "text": crafted}]))
+            for strict in (True, False):
+                obfuscate.build(src, out, b"k" * 32, require_files=strict)
+                self.assertEqual(json.loads((out / "data/photos.json").read_text())[0]["text"], crafted)
+                self.assertEqual([f.read_bytes() for f in (out / "img").iterdir()], [b"web"])
+
 
 if __name__ == "__main__":
     unittest.main()

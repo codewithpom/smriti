@@ -194,6 +194,15 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(seen, pending)   # new photos only, never the archive
         self.assertEqual(list(self.local.get_json("state/descriptions.json")["photos"]), pending)
 
+    def test_changed_data_alone_still_asks_for_a_deploy(self):
+        self.assertEqual(self._scan(), 0)
+        output = Path(os.environ["GITHUB_OUTPUT"])
+        self.local.put("data/photos.json", b"[]")   # stale served data, no new images
+        self.local.put("pending/user-a/9-again.jpg", self.raw)
+        output.write_text("")
+        self.assertEqual(self._scan(), 0)
+        self.assertIn("publish=true", output.read_text())
+
     def test_scan_never_starts_the_model_when_switched_off(self):
         with patch.object(ci_scan.describe_open, "run", side_effect=AssertionError("must stay off")):
             self.assertEqual(self._scan(DESCRIBE_PHOTOS=""), 0)

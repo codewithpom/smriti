@@ -27,11 +27,18 @@ jobs:
       ACTION: ${{ inputs.action || 'backup' }}
       STORAGE_BACKEND: ${{ vars.STORAGE_BACKEND || 'kv' }}
       FIREBASE_STORAGE_BUCKET: ${{ vars.FIREBASE_STORAGE_BUCKET }}
+      # Some secrets set and others missing is a broken setup, not a missing one.
+      ANY: ${{ secrets.DRIVE_REFRESH_TOKEN != '' || secrets.DRIVE_BACKUP_PASSWORD != '' }}
       READY: ${{ secrets.DRIVE_REFRESH_TOKEN != '' && secrets.DRIVE_BACKUP_PASSWORD != '' }}
     steps:
       - name: Say when it is not set up
         if: ${{ env.READY != 'true' }}
-        run: echo "Drive backup is not set up yet; see docs/DRIVE_BACKUP.md"
+        run: |
+          echo "Drive backup is not set up; see docs/DRIVE_BACKUP.md"
+          [ "$ANY" != "true" ]
+      - name: Install rclone
+        if: ${{ env.READY == 'true' && env.STORAGE_BACKEND == 'r2' }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ env.READY == 'true' }}
         with:
@@ -49,6 +56,16 @@ jobs:
         working-directory: gallery/pipeline
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_REGION: auto
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           RECOVERY_BACKUP_PASSWORD: ${{ secrets.DRIVE_BACKUP_PASSWORD }}
           DRIVE_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
           DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}

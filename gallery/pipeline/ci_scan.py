@@ -660,10 +660,14 @@ def scan(args, remote=None):
                 os.umask(old_mask)
         else:
             img_written = remote.push_dir(GALLERY / "img", "img/", only_changed=True) > 0
+        data_changed = False
         for name in (*SITE_JSON, "pending"):
             target = site_data / f"{name}.json"
             if target.exists():
-                remote.put(f"data/{name}.json", target.read_bytes(), "application/json")
+                payload = target.read_bytes()
+                # The site learns which data is current from its deploy, so new data needs a new deploy.
+                data_changed = data_changed or (name != "pending" and remote.get(f"data/{name}.json") != payload)
+                remote.put(f"data/{name}.json", payload, "application/json")
         if site_data != DATA:
             shutil.rmtree(site_data.parent, ignore_errors=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -680,7 +684,7 @@ def scan(args, remote=None):
         usage(remote)
         _status(remote, "done", "done", steps, steps, started, counts)
         output = os.environ.get("GITHUB_OUTPUT")
-        publish = img_written or changed
+        publish = img_written or changed or data_changed
         if output:
             with open(output, "a", encoding="utf-8") as file:
                 file.write(f"publish={'true' if publish else 'false'}\n")

@@ -44,6 +44,16 @@ class StorageCopyTest(unittest.TestCase):
         self.remote.pull_dir = partial
         self.assertEqual(storage_copy.main(["pull", str(self.root / "copy")], self.remote), 1)
 
+    def test_a_file_that_reads_back_empty_fails_the_backup(self):
+        real = self.remote.pull_dir
+
+        def emptied(prefix, dest):
+            count = real(prefix, dest)
+            (Path(dest) / "img/a.webp").write_bytes(b"")
+            return count
+        self.remote.pull_dir = emptied
+        self.assertEqual(storage_copy.main(["pull", str(self.root / "copy")], self.remote), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

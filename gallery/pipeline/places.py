@@ -125,7 +125,8 @@ def printed_position(text_lines):
 
 def _printed_address(text_lines):
     for line in text_lines:
-        if "," in line and re.search(r"[^\W\d_]{3}", line) and not NOT_ADDRESS.search(line):
+        # A PIN code or country marks an address; other lines with commas may be lists of names.
+        if re.search(r"\b\d{6}\b|\bIndia\b", line) and "," in line and re.search(r"[^\W\d_]{3}", line) and not NOT_ADDRESS.search(line):
             return " ".join(line.split())[:120]
     return ""
 
@@ -221,7 +222,7 @@ def build_prompt(photo, desc, photos):
         if event and other.get("event") == event and other.get("id") != photo["id"] and caption and caption not in others:
             others.append(caption)
     context = {"date": photo.get("date") or "", "event": event or row.get("event") or "",
-               "caption": row.get("caption") or "", "printed_text": row.get("text") or [],
+               "caption": row.get("caption") or "",
                "other_photos_of_the_same_event": others}
     return (
         "Find the PLACE where the photo photo.jpg in the current directory was taken. "

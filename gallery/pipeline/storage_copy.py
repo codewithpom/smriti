@@ -20,15 +20,16 @@ def pull(remote, dest):
     dest = Path(dest)
     if dest.exists() and any(dest.iterdir()):
         raise ValueError("destination must be empty")
-    expected = [key for key, _ in remote.ls("") if not key.startswith(f"{RESTORED}/") and not key.endswith("/")]
+    expected = {key: size for key, size in remote.ls("") if not key.startswith(f"{RESTORED}/") and not key.endswith("/")}
     if not expected:
         raise ValueError("storage is empty")   # never replace good backups with nothing
     remote.pull_dir("", dest)
     shutil.rmtree(dest / RESTORED, ignore_errors=True)   # an earlier restore is not live data
-    got = sum(path.is_file() for path in dest.rglob("*"))
-    if got < len(expected):
-        raise ValueError("some files could not be read")
-    return got
+    for key, size in expected.items():
+        path = dest / key
+        if not path.is_file() or (size and not path.stat().st_size):   # some backends write an empty file for a failed read
+            raise ValueError("some files could not be read")
+    return len(expected)
 
 
 def push(remote, source, stamp=None):
