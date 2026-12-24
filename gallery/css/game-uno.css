@@ -1,0 +1,308 @@
+/* ---- uno ---- */
+.ux-status,
+.px-status {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+}
+.ux-mini { display: inline-flex; }
+.ux-mini .ux-back + .ux-back { margin-left: -9px; }
+.ux-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  background: #16161f;
+  color: #fff;
+  font-size: 13px;
+}
+.ux-count:empty { display: none; }
+.ux-count.is-last {
+  background: #ee2f55;
+  animation: lx-wiggle 0.6s ease-in-out infinite;
+}
+
+.ux-felt {
+  --glow: #fff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 250px;
+  padding: 16px;
+  border: 10px solid #6b3f1d;
+  border-radius: 48px;
+  background: radial-gradient(ellipse at 50% 40%, #1fae6b, #0b6b45 65%, #064630);
+  box-shadow: inset 0 0 0 3px rgb(255 255 255 / 0.18), inset 0 8px 30px rgb(0 0 0 / 0.4), 0 10px 24px -8px rgb(0 0 0 / 0.45);
+  color: #fff;
+}
+.ux-felt[hidden] { display: none; }
+.ux-felt.is-r { --glow: #ff4d6a; }
+.ux-felt.is-g { --glow: #6dff8f; }
+.ux-felt.is-b { --glow: #52b8ff; }
+.ux-felt.is-y { --glow: #ffe14d; }
+.ux-dir {
+  position: absolute;
+  top: 6px;
+  right: 22px;
+  color: rgb(255 255 255 / 0.7);
+  font-size: 40px;
+  line-height: 1;
+  animation: ux-spin 3s linear infinite;
+}
+.ux-dir.back {
+  scale: -1 1;
+}
+@keyframes ux-spin {
+  to { transform: rotate(360deg); }
+}
+.ux-middle {
+  display: flex;
+  align-items: center;
+  gap: clamp(20px, 8vw, 56px);
+}
+.ux-deck {
+  position: relative;
+  width: 68px;
+  height: 100px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+}
+.ux-deck:disabled { cursor: default; }
+.ux-deck .ux-back { position: absolute; inset: 0; }
+.ux-deck .ux-back:nth-child(2) { transform: translate(-2px, -3px); }
+.ux-deck .ux-back.top { transform: translate(-4px, -6px); transition: transform 0.15s; }
+.ux-deck.ready .ux-back.top { animation: ux-bob 0.7s ease-in-out infinite alternate; }
+.ux-deck:focus-visible { outline: 3px solid #fff; outline-offset: 8px; }
+.ux-deck-count {
+  position: absolute;
+  right: -10px;
+  bottom: -8px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #16161f;
+  font-size: 12px;
+  font-weight: 800;
+}
+@keyframes ux-bob {
+  to { transform: translate(-6px, -16px) rotate(-6deg); box-shadow: 0 0 18px 4px #ffe14d; }
+}
+.ux-back {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 68px;
+  height: 100px;
+  border: 4px solid #fff;
+  border-radius: 12px;
+  background: repeating-linear-gradient(45deg, #2a1d5e 0 8px, #3b2a80 8px 16px);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 0.35);
+}
+.ux-back b { color: #ffd600; font-size: 30px; }
+.ux-back.small {
+  width: 16px;
+  height: 22px;
+  border-width: 1.5px;
+  border-radius: 4px;
+}
+.ux-back.small b { font-size: 8px; }
+.ux-pile {
+  position: relative;
+  width: 80px;
+  height: 116px;
+}
+.ux-pile .ux-card {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--tilt, 0deg));
+}
+.ux-pile .ux-top { box-shadow: 0 0 0 4px var(--glow), 0 0 28px 8px var(--glow); }
+.ux-colour {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 3px 14px 3px 4px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.35);
+  font-weight: 800;
+}
+.ux-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 12px;
+}
+.ux-actions:empty { display: none; }
+.ux-pass { min-height: var(--hit); }
+
+/* Card colours are the same in both themes. */
+.ux-r { background: linear-gradient(160deg, #ff5c6f, #d0103a); color: #fff; }
+.ux-g { background: linear-gradient(160deg, #35d07f, #0b8a4b); color: #fff; }
+.ux-b { background: linear-gradient(160deg, #4aa8ff, #1456c8); color: #fff; }
+.ux-y { background: linear-gradient(160deg, #ffe45c, #f2a900); color: #2b1c00; }
+.ux-w { background: conic-gradient(from 45deg, #d0103a, #1456c8, #0b8a4b, #f2a900, #d0103a); color: #fff; }
+
+.ux-card {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 80px;
+  height: 116px;
+  padding: 0;
+  border: 4px solid #fff;
+  border-radius: 14px;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.35);
+  font-family: var(--font-ui);
+}
+.ux-badge {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  background: #fffaf0;
+  clip-path: polygon(50% 0, 63% 13%, 82% 10%, 84% 29%, 100% 40%, 89% 55%, 96% 74%, 77% 79%, 69% 97%, 52% 88%, 33% 98%, 24% 80%, 5% 76%, 11% 57%, 0 41%, 17% 30%, 18% 11%, 37% 14%);
+  color: #16161f;
+  font-size: 28px;
+  font-weight: 900;
+}
+.ux-corner {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  font-size: 15px;
+  font-weight: 900;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+.ux-corner-end {
+  top: auto;
+  right: 6px;
+  bottom: 4px;
+  left: auto;
+  rotate: 180deg;
+}
+.ux-y .ux-corner { text-shadow: none; }
+.ux-mark {
+  position: absolute;
+  bottom: 6px;
+  left: 7px;
+  font-size: 13px;
+}
+.ux-hand {
+  display: flex;
+  justify-content: safe center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 164px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 28px 24px 18px;
+}
+.ux-hand:empty { display: none; }
+.ux-hand .ux-card {
+  margin-left: -22px;
+  transform: translateY(var(--drop)) rotate(var(--turn));
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+  cursor: pointer;
+}
+.ux-hand .ux-card:first-child { margin-left: 0; }
+.ux-hand .ux-card[aria-disabled="true"] {
+  filter: saturate(0.55) brightness(0.72);
+  cursor: default;
+}
+.ux-hand .ux-card.can {
+  transform: translateY(calc(var(--drop) - 16px)) rotate(var(--turn));
+  box-shadow: 0 0 0 3px #ffd600, 0 8px 16px rgb(0 0 0 / 0.35);
+}
+.ux-hand .ux-card:hover,
+.ux-hand .ux-card:focus-visible,
+.ux-hand .ux-card[aria-pressed="true"] {
+  z-index: 2;
+  transform: translateY(-24px) rotate(0) scale(1.08);
+}
+.ux-hand .ux-card:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+
+.ux-chooser {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  border-radius: 24px;
+  background: rgb(10 10 20 / 0.72);
+}
+.ux-chooser[hidden] { display: none; }
+.ux-wheel {
+  display: grid;
+  grid-template-columns: repeat(2, 96px);
+  gap: 6px;
+  padding: 6px;
+  border-radius: 50%;
+  background: #fff;
+  animation: ux-pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.5);
+}
+.ux-pick {
+  height: 96px;
+  border: 0;
+  font-size: 34px;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+.ux-pick:nth-child(1) { border-radius: 100% 0 0 0; }
+.ux-pick:nth-child(2) { border-radius: 0 100% 0 0; }
+.ux-pick:nth-child(3) { border-radius: 0 0 0 100%; }
+.ux-pick:nth-child(4) { border-radius: 0 0 100% 0; }
+.ux-pick:hover,
+.ux-pick:focus-visible { transform: scale(1.12); outline: 3px solid #16161f; }
+.ux-cancel {
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #16161f;
+  font-size: 20px;
+  cursor: pointer;
+}
+@keyframes ux-pop {
+  from { transform: scale(0.2) rotate(-90deg); }
+}
+
+@media (max-width: 639px) {
+  .is-playing .ux .bg-seat { flex-basis: 30%; gap: 4px; padding: 3px 5px 3px 3px; font-size: 13px; }
+  .is-playing .ux .fx-avatar { flex: none; width: 24px !important; height: 24px !important; font-size: 9px !important; }
+  .is-playing .ux-mini { display: none; }
+  .is-playing .ux-felt { gap: 8px; min-height: 176px; padding: 10px; }
+  .is-playing .ux-hand { min-height: 150px; padding: 26px 8px 14px; }
+  .is-playing .ux-hand .ux-card:not(:first-child) { margin-left: -26px; }
+
+  /* The turn bar above already says whose turn it is; screen readers keep these lines. */
+  .is-playing .ux-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 420px) {
+  .ux-felt { border-width: 6px; border-radius: 32px; }
+  .ux-hand .ux-card { width: 66px; height: 98px; margin-left: -18px; }
+  .ux-hand .ux-badge { width: 44px; height: 44px; font-size: 23px; }
+}

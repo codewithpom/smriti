@@ -1,0 +1,91 @@
+/* ---- pen fight ---- */
+.px-swatch {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 16px;
+  border-radius: 4px 10px 10px 4px;
+  background: var(--seat);
+  color: #fff;
+  font-size: 11px;
+}
+.is-turn .px-swatch {
+  background: #fff;
+  color: var(--seat);
+}
+.px-table {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 114 / 74;
+  border-radius: 18px;
+  box-shadow: 0 14px 30px -10px rgb(0 0 0 / 0.5);
+}
+.px-table.px-aiming {
+  touch-action: none;
+  cursor: grab;
+}
+.px-table.px-aiming:active { cursor: grabbing; }
+.px-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  width: 100%;
+}
+.px-controls[hidden] { display: none; }
+.px-help {
+  margin: 0;
+  font-weight: 700;
+}
+.px-flick {
+  min-height: 52px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff3d7f, #ff8a00);
+  box-shadow: 0 6px 0 #a8204f;
+  color: #fff;
+  font: 900 20px var(--font-ui);
+  cursor: pointer;
+}
+.px-flick:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #a8204f;
+}
+.px-fine {
+  flex-basis: 100%;
+  order: 3;
+  text-align: center;
+}
+.px-fine summary {
+  min-height: var(--hit);
+  line-height: var(--hit);
+  cursor: pointer;
+}
+.px-slider {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  max-width: 480px;
+  margin-inline: auto;
+}
+.px-slider input {
+  width: 100%;
+  min-height: var(--hit);
+  accent-color: #ff3d7f;
+}
+
+@media (max-width: 639px) {
+  /* The turn bar above already says whose turn it is; screen readers keep these lines. */
+  .is-playing .px-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
