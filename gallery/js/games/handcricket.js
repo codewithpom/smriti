@@ -473,8 +473,11 @@ export function mount(host, { send, nameOf, ui }) {
         }
       }
       const value = (total) => total.runs + 10 * total.wickets;
+      // One against one the winner stands on top; in a team match the best players do.
+      const duel = points.size === 2;
+      const won = (seat) => Number(duel && msg.players[seat]?.team === winningTeam());
       const places = [...points]
-        .sort((a, b) => value(b[1]) - value(a[1]) || a[0] - b[0])
+        .sort((a, b) => won(b[0]) - won(a[0]) || value(b[1]) - value(a[1]) || a[0] - b[0])
         .slice(0, 3)
         .map(([seat, total], i) => ({
           player: player(seat),
