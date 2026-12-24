@@ -1,22 +1,30 @@
 // The coin toss shown before handcricket and chess: call, flip, choose.
 import { el } from '../util.js';
-import { reduced, sound, stamp } from './fx.js';
+import { buzz, reduced, sound } from './fx.js';
 
-const FLIP_MS = 1600;
+// The whole flip, and the moment in it when the coin touches down. Both match the keyframes in arcade.css.
+const FLIP_MS = 1500;
+const TOUCH_MS = 930;
 const SIDES = { heads: 'Heads', tails: 'Tails' };
 
 export function mountToss(host, { send, nameOf, choices }) {
   const coin = el('div', { class: 'toss-coin', 'aria-hidden': 'true' },
     el('span', { class: 'toss-face heads', text: 'H' }),
     el('span', { class: 'toss-face tails', text: 'T' }));
+  const stage = el('div', { class: 'toss-stage' },
+    el('span', { class: 'toss-shadow', 'aria-hidden': 'true' }),
+    el('span', { class: 'toss-blur', 'aria-hidden': 'true' }),
+    coin);
+  const result = el('strong', { class: 'toss-result' });
   const line = el('p', { class: 'toss-line', role: 'status' });
   const actions = el('div', { class: 'toss-actions' });
-  const root = el('div', { class: 'toss g-card', hidden: true }, el('h3', { class: 'toss-title', text: 'Toss time' }), el('div', { class: 'toss-stage' }, coin), line, actions);
+  const root = el('div', { class: 'toss g-card', hidden: true }, el('h3', { class: 'toss-title', text: 'Toss time' }), stage, result, line, actions);
   host.append(root);
 
   let msg = null;
   let flipped = false;
   let timer = null;
+  let touchTimer = null;
   let sentFor = null; // phase whose move is already on its way
 
   const button = (text, move, cls) => el('button', {
@@ -36,6 +44,7 @@ export function mountToss(host, { send, nameOf, choices }) {
     root.hidden = !timer && (over || !toss || msg.status === 'waiting');
     if (timer || root.hidden) return;
     coin.classList.toggle('show-tails', toss.coin === 'tails');
+    result.textContent = SIDES[toss.coin] || '';
     const mine = (seat) => msg.you != null && msg.you === seat;
     let text = '';
     let buttons = [];
@@ -45,22 +54,25 @@ export function mountToss(host, { send, nameOf, choices }) {
         buttons = [button('Heads', { call: 'heads' }, 'sun'), button('Tails', { call: 'tails' }, 'sky')];
       } else text = `${nameOf(toss.caller)} is calling the toss...`;
     } else if (view.phase === 'choose') {
-      const result = `${SIDES[toss.coin] || ''}! `;
       if (mine(toss.winner)) {
-        text = `${result}You won the toss. Pick one.`;
+        text = 'You won the toss. Pick one.';
         buttons = choices.map((choice, i) => button(choice.label, { choose: choice.id }, i ? 'sky' : 'pink'));
-      } else text = `${result}${nameOf(toss.winner)} won the toss and is choosing...`;
+      } else text = `${nameOf(toss.winner)} won the toss and is choosing...`;
     }
     line.textContent = text;
     if (sentFor === view.phase) for (const b of buttons) b.disabled = true;
     actions.replaceChildren(...buttons);
   }
 
+  function touchDown() {
+    sound('coin');
+    buzz('tap');
+  }
+
   function land() {
     timer = null;
-    coin.classList.remove('flipping');
+    stage.classList.remove('flipping');
     render();
-    if (!root.hidden) stamp(root, SIDES[msg.view.toss.coin] || 'Toss', 'gold');
   }
 
   return {
@@ -78,12 +90,15 @@ export function mountToss(host, { send, nameOf, choices }) {
         if (justTossed && !reduced()) {
           root.hidden = false;
           line.textContent = `${nameOf(toss.caller)} called ${toss.call}...`;
+          result.textContent = '';
           actions.replaceChildren();
-          coin.classList.remove('show-tails', 'flipping');
-          void coin.offsetWidth; // restart the animation
+          stage.classList.remove('flipping');
+          void stage.offsetWidth; // restart the animation
           coin.classList.toggle('show-tails', toss.coin === 'tails');
-          coin.classList.add('flipping');
-          sound('coin');
+          stage.classList.add('flipping');
+          sound('flick');
+          clearTimeout(touchTimer);
+          touchTimer = setTimeout(touchDown, TOUCH_MS);
           timer = setTimeout(land, FLIP_MS);
         } else if (justTossed) sound('coin');
       }
@@ -91,6 +106,7 @@ export function mountToss(host, { send, nameOf, choices }) {
     },
     destroy() {
       clearTimeout(timer);
+      clearTimeout(touchTimer);
       root.remove();
     },
   };

@@ -1,16 +1,23 @@
-// Hand cricket board: stadium scoreboard, toss, striker v bowler hand signs, number pads and scorecard.
-import { el } from '../util.js';
-import { reduced, sound, confetti, stamp, avatar } from './fx.js';
+// Hand cricket board: a chalk scoreboard, two hands face to face, a 1-2-3 reveal and six pick buttons.
+import { el, plural } from '../util.js';
+import { reduced, sound, buzz, burst, shake, moment, confetti, avatar, crowd, heartbeat, quiet, versus, podium } from './fx.js';
 import { mountToss } from './toss.js';
 
-const REVEAL_MS = 2100;
 const TEAMS = ['Team Pink', 'Team Sky'];
-const CAPTIONS = {
-  out: ['Pack your bags!', 'Mind reader on the loose.', 'Read you like a notice board.', 'That walk back is long.', 'Twins! Sadly for the batter.'],
-  6: ['Into the hostel roof!', 'Someone go find that ball.', 'Physics has left the chat.', 'Absolute cinema of a swing.'],
-  4: ['The grass got a haircut.', 'Fielders only watched.', 'Express delivery to the rope.'],
-  run: ['Sneaky runs.', 'Every run is a snack.', 'Calm. Collected. Counting.', 'Tiptoe cricket.'],
-};
+const PICKS = [1, 2, 3, 4, 5, 6];
+
+// The reveal: three pumps of the fists, a short freeze, both hands open, then the score.
+const BEAT_MS = 240;
+const OPEN_MS = 900;
+const SETTLE_MS = 1200;
+const STILL_OPEN_MS = 150;
+const STILL_SETTLE_MS = 500;
+// How long the last ball stays on the pitch once it is scored.
+const HOLD_MS = 1700;
+const ENDING_MS = 1900;
+const BREAK_DELAY_MS = 1200;
+const BREAK_MS = 4000;
+const WALK_MS = 1800;
 
 const SVG = 'http://www.w3.org/2000/svg';
 const shape = (tag, attrs) => {
@@ -34,83 +41,90 @@ function hand(n) {
   });
   box(32, 96, 46, 26, 'sleeve', { rx: 6 });
   box(25, 62, 56, 42);
-  if (n === 6) box(10, 20, 18, 66);
+  if (n === 6) box(10, 14, 18, 72);
   else if (n === 5) box(2, 58, 40, 16, 'skin', { transform: 'rotate(32 34 68)' });
   else box(20, 74, 40, 15, 'skin', { transform: 'rotate(12 40 82)' });
+  svg.append(shape('path', { d: 'M46 90q14 6 28-2', class: 'crease' }));
   return svg;
 }
 
 const overText = (balls) => `${Math.floor(balls / 6)}.${balls % 6}`;
-const caption = (ball, index) => {
-  const list = CAPTIONS[ball.out ? 'out' : (CAPTIONS[ball.bat] ? ball.bat : 'run')];
-  return list[index % list.length];
-};
-const ballChip = (ball) => el('span', {
-  class: `hck-ball${ball.out ? ' out' : ''}${!ball.out && ball.bat >= 4 ? ` b${ball.bat}` : ''}`,
-  text: ball.out ? 'W' : String(ball.bat),
-});
+const ballClass = (ball) => (ball.out ? 'out' : `r${ball.bat}`);
+const ballChip = (ball) => el('span', { class: `hck-ball ${ballClass(ball)}`, text: ball.out ? 'W' : String(ball.bat) });
 
-export function mount(host, { send, nameOf }) {
-  let msg = null;
-  let seen = null;      // number of balls already shown
-  let innings = 1;
-  let revealing = false;
-  let timer = null;
-  let mine = null;      // my secret pick for the ball in progress
-  let ended = null;     // null until the first state, then whether the match was over
-  const keys = new Map();
+// Score and figures after the first `count` balls, so nothing on screen runs ahead of the reveal.
+// A batter who comes back after being out starts a new row; the map keeps that last row.
+function tally(log, count) {
+  const innings = [1, 2].map(() => ({ runs: 0, wickets: 0, balls: 0, batting: new Map(), bowling: new Map() }));
+  for (const ball of log.slice(0, count)) {
+    const side = innings[ball.innings - 1];
+    let bat = side.batting.get(ball.striker);
+    if (!bat || bat.out) {
+      bat = { runs: 0, balls: 0, out: false };
+      side.batting.set(ball.striker, bat);
+    }
+    const bowl = side.bowling.get(ball.bowler) || { runs: 0, balls: 0, wickets: 0 };
+    side.bowling.set(ball.bowler, bowl);
+    const runs = ball.out ? 0 : ball.bat;
+    side.runs += runs;
+    side.balls += 1;
+    side.wickets += ball.out ? 1 : 0;
+    bat.runs += runs;
+    bat.balls += 1;
+    bat.out = ball.out;
+    bowl.runs += runs;
+    bowl.balls += 1;
+    bowl.wickets += ball.out ? 1 : 0;
+  }
+  return innings;
+}
 
-  const teams = [0, 1].map((t) => {
-    const runs = el('b', { class: 'hck-runs', text: '0' });
-    const overs = el('span', { class: 'hck-overs' });
-    const faces = el('div', { class: 'hck-faces' });
-    const tag = el('span', { class: 'hck-tag' });
-    const card = el('div', { class: `hck-team t${t}` },
-      el('span', { class: 'hck-team-name', text: TEAMS[t] }), tag, runs, overs, faces);
-    return { card, runs, overs, faces, tag };
-  });
-  const board = el('div', { class: 'hck-board' }, teams[0].card, teams[1].card);
-  const need = el('p', { class: 'hck-need', role: 'status', hidden: true });
-  const tossHost = el('div', {});
-  const toss = mountToss(tossHost, { send, nameOf, choices: [{ id: 'bat', label: 'Bat first' }, { id: 'bowl', label: 'Bowl first' }] });
-
-  const side = (role) => {
-    const who = el('div', { class: 'hck-who' });
-    const sign = el('div', { class: 'hck-sign' });
-    const num = el('b', { class: 'hck-num' });
-    return { node: el('div', { class: `hck-player ${role}` }, who, sign, num), who, sign, num };
+// Up to three kind little prizes, worked out from the scorecard alone.
+function awardsFor(card, players) {
+  const batting = new Map();
+  const bowling = new Map();
+  for (const innings of card.innings) {
+    for (const row of innings.batting) {
+      const total = batting.get(row.seat) || { balls: 0, sixes: 0, golden: row.out && row.balls === 1 };
+      total.balls += row.balls;
+      total.sixes += row.sixes;
+      batting.set(row.seat, total);
+    }
+    for (const row of innings.bowling) bowling.set(row.seat, (bowling.get(row.seat) || 0) + row.wickets);
+  }
+  const taken = new Set();
+  const awards = [];
+  const give = (title, entries, least, line) => {
+    const best = [...entries]
+      .filter(([seat, value]) => value >= least && !taken.has(seat))
+      .sort((a, b) => b[1] - a[1])[0];
+    if (!best || awards.length === 3) return;
+    taken.add(best[0]);
+    awards.push({ title, player: players[best[0]], line: line(best[1]) });
   };
-  const bat = side('bat');
-  const bowl = side('bowl');
-  const mid = el('b', { class: 'hck-mid' });
-  const quip = el('p', { class: 'hck-quip', role: 'status' });
-  const stage = el('div', { class: 'hck-stage' },
-    el('div', { class: 'hck-crowd', 'aria-hidden': 'true' }),
-    el('div', { class: 'hck-pitch' }, bat.node, mid, bowl.node),
-    quip);
+  give('Golden duck', [...batting].map(([seat, t]) => [seat, t.golden ? 1 : 0]), 1, () => 'Out first ball');
+  give('Mind reader', bowling, 2, (n) => `${n} wickets`);
+  give('Six machine', [...batting].map(([seat, t]) => [seat, t.sixes]), 2, (n) => `${n} sixes`);
+  give('The wall', [...batting].map(([seat, t]) => [seat, t.balls]), 4, (n) => `Faced ${n} balls`);
+  return awards;
+}
 
-  const hint = el('p', { class: 'hck-hint', role: 'status' });
-  const buttons = [1, 2, 3, 4, 5, 6].map((pick) => el('button', {
-    type: 'button',
-    class: `g-btn hck-pick p${pick}`,
-    'aria-label': `Pick ${pick}`,
-    onclick: () => {
-      mine = { ball: msg.view.log.length, pick };
-      buttons.forEach((b) => { b.disabled = true; });
-      sound('pick');
-      send({ pick });
-    },
-  }, hand(pick), el('span', { text: String(pick) })));
-  const pad = el('div', { class: 'hck-pad', role: 'group', 'aria-label': 'Pick a number' }, buttons);
-
-  const strip = el('div', { class: 'hck-strip', 'aria-label': 'Ball by ball' });
-  const order = el('ol', { class: 'hck-order', 'aria-label': 'Batting order' });
-  const winner = el('div', { class: 'hck-winner g-card', role: 'status', hidden: true });
-  const sheets = el('div', { class: 'hck-sheets' });
-  const scorecard = el('details', { class: 'hck-card g-card' }, el('summary', { text: 'Scorecard' }), sheets);
-
-  const root = el('div', { class: 'hck' }, winner, board, need, tossHost, stage, hint, pad, strip, order, scorecard);
-  host.append(root);
+export function mount(host, { send, nameOf, ui }) {
+  let msg = null;
+  let shown = 0;          // balls whose result is on the screen
+  let reveal = null;      // { index, opened } while the fists are pumping
+  let revealTimers = [];
+  let holding = false;    // the last ball is still on the pitch
+  let holdTimer = null;
+  let ending = false;     // the match is over but the last ball is still being enjoyed
+  let endTimer = null;
+  let breakTimer = null;
+  let roarTimer = null;
+  let walkTimer = null;
+  let mine = null;        // the pick I sent: { ball, pick }
+  let phase = null;       // the view's phase at the last message
+  let celebrated = false;
+  const keys = new Map();
 
   // Rebuild a section only when what it shows changes, so avatars do not flicker.
   function once(id, key, build) {
@@ -119,151 +133,311 @@ export function mount(host, { send, nameOf }) {
     build();
   }
 
+  // Scoreboard
+  const battingName = el('span', { class: 'hck-side-name' });
+  const overs = el('span', { class: 'hck-overs' });
+  const score = el('b', { class: 'hck-score' });
+  const chase = el('span', { class: 'hck-chase' });
+  const dots = el('span', { class: 'hck-dots', role: 'img' });
+  const lamps = el('span', { class: 'hck-lamps', role: 'img' });
+  const board = el('div', { class: 'hck-board' },
+    el('div', { class: 'hck-board-top' }, battingName, overs),
+    el('div', { class: 'hck-board-score' }, score, chase),
+    el('div', { class: 'hck-board-foot' }, dots, lamps));
+
+  // Pitch
+  const side = (role) => {
+    const face = el('span', { class: 'hck-face' });
+    const name = el('span', { class: 'hck-name' });
+    const figures = el('b', { class: 'hck-figures' });
+    const sign = el('div', { class: 'hck-sign' });
+    const tag = el('span', { class: 'hck-tag' });
+    const node = el('div', { class: `hck-player ${role}` },
+      el('div', { class: 'hck-plate' }, face, name, figures), sign, tag);
+    return { node, face, name, figures, sign, tag, seat: null, walking: false };
+  };
+  const batter = side('bat');
+  const bowler = side('bowl');
+  const mid = el('b', { class: 'hck-mid', 'aria-hidden': 'true' });
+  const breakCard = el('button', { type: 'button', class: 'hck-break', hidden: true, onclick: () => closeBreak() });
+  const pitch = el('div', { class: 'hck-pitch' }, batter.node, mid, bowler.node, breakCard);
+
+  // Dock: what you are doing, and the six picks (or who everyone is waiting for)
+  const prompt = el('p', { class: 'hck-prompt' });
+  const buttons = PICKS.map((pick) => el('button', {
+    type: 'button',
+    class: `g-btn hck-pick p${pick}`,
+    'aria-label': `Pick ${pick}`,
+    onclick: () => choose(pick),
+  }, hand(pick), el('span', { text: String(pick) })));
+  const pad = el('div', { class: 'hck-pad', role: 'group', 'aria-label': 'Pick a number' }, buttons);
+  const waiting = el('div', { class: 'hck-waiting' });
+  const dock = el('div', { class: 'hck-dock' }, prompt, pad, waiting);
+
+  const game = el('div', { class: 'hck-game', hidden: true }, board, pitch, dock);
+  const end = el('div', { class: 'hck-end', hidden: true });
+  const tossHost = el('div', { class: 'hck-toss' });
+  const toss = mountToss(tossHost, { send, nameOf, choices: [{ id: 'bat', label: 'Bat first' }, { id: 'bowl', label: 'Bowl first' }] });
+  const spoken = el('p', { class: 'hck-sr', role: 'status' });
+  const root = el('div', { class: 'hck' }, tossHost, game, end, spoken);
+  host.append(root);
+
+  const cardSheet = el('div', { class: 'hck-sheet' });
+  const orderSheet = el('div', { class: 'hck-sheet' });
+
   const player = (seat) => msg.players[seat];
-  const label = (seat) => `${nameOf(seat)}${msg.you === seat ? ' (you)' : ''}`;
-  const face = (seat, size) => avatar(player(seat), size);
   const teamOf = (seat) => (msg.view.teams[0].includes(seat) ? 0 : 1);
+  const finished = () => msg.view.phase === 'done' || msg.status === 'finished';
+  const sideOfInnings = (n) => msg.view.card.innings[n - 1].team;
+  // The ball the screen is about: the one being revealed or held, else none.
+  const onShow = () => {
+    if (reveal) return msg.view.log[reveal.index];
+    const last = msg.view.log[shown - 1];
+    if (!last) return null;
+    return finished() || (holding && !msg.view.picked.length && mine?.ball !== msg.view.log.length) ? last : null;
+  };
+  const canPick = () => !reveal && !finished() && msg.view.phase === 'play' && msg.you != null
+    && msg.turn.includes(msg.you) && !msg.view.picked.includes(msg.you) && mine?.ball !== msg.view.log.length;
+
+  function choose(pick) {
+    if (!msg || !canPick()) return;
+    mine = { ball: msg.view.log.length, pick };
+    closeBreak();
+    sound('pick');
+    buzz('tap');
+    send({ pick });
+    render();
+  }
+
+  function onKey(event) {
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || !PICKS.includes(Number(event.key))) return;
+    if (document.querySelector('dialog[open]') || event.target.closest?.('input, textarea, select')) return;
+    choose(Number(event.key));
+  }
+
+  // ---- drawing
+
+  // Which innings the screen is in: a reveal or a held ball keeps the old one until it is done.
+  function screenInnings() {
+    return onShow()?.innings ?? msg.view.innings;
+  }
 
   function renderBoard() {
     const { view } = msg;
-    teams.forEach((team, t) => {
-      const batted = view.card.innings.find((i) => i.team === t);
-      const batting = view.phase === 'play' && view.battingTeam === t;
-      team.card.classList.toggle('is-batting', batting);
-      team.runs.textContent = batted ? `${view.scores[t]}/${view.wkts[t]}` : '-';
-      team.overs.textContent = batted ? `${overText(batted.balls)} / ${view.overs} ov` : `${view.overs} ov`;
-      team.tag.textContent = view.phase === 'play' ? (batting ? 'BAT' : 'BOWL') : '';
-      once(`faces${t}`, `${view.teams[t].map((s) => player(s)?.uid).join()}|${view.dropped.join()}`, () => {
-        team.faces.replaceChildren(...view.teams[t].map((seat) => {
-          const node = face(seat, 28);
-          if (view.dropped.includes(seat)) node.classList.add('gone');
-          return node;
-        }));
-      });
+    const innings = screenInnings();
+    const team = sideOfInnings(innings);
+    const now = tally(view.log, shown)[innings - 1];
+    const total = view.overs * 6;
+    board.className = `hck-board t${team}`;
+    battingName.textContent = `${TEAMS[team]} batting`;
+    overs.textContent = `Overs ${overText(now.balls)} / ${view.overs}`;
+    once('score', `${innings}|${now.runs}|${now.wickets}`, () => {
+      score.textContent = `${now.runs}/${now.wickets}`;
+      score.setAttribute('aria-label', `${plural(now.runs, 'run')}, ${plural(now.wickets, 'wicket')} lost`);
+      if (!reduced()) score.animate?.([{ transform: 'scale(1.35)' }, { transform: 'none' }], { duration: 320, easing: 'ease-out' });
     });
-    const chasing = view.phase === 'play' && view.innings === 2;
-    need.hidden = !chasing;
-    if (chasing) {
-      need.textContent = `Need ${view.target - view.scores[view.battingTeam]} off ${view.overs * 6 - view.balls}`;
+
+    const left = total - now.balls;
+    if (innings === 1) {
+      chase.textContent = 'Setting a target';
+      chase.classList.remove('hot');
+    } else {
+      const need = view.target - now.runs;
+      chase.textContent = need > 0 ? `Need ${need} off ${plural(left, 'ball')}` : 'Target reached';
+      chase.classList.add('hot');
     }
+
+    // The over in progress, or the one just bowled while its last ball is still on show.
+    const current = Math.floor((!reveal && onShow() ? Math.max(0, now.balls - 1) : now.balls) / 6) * 6;
+    once('dots', `${innings}|${current}|${now.balls}`, () => {
+      const balls = view.log.slice(0, shown).filter((ball) => ball.innings === innings).slice(current, current + 6);
+      dots.replaceChildren(...Array.from({ length: 6 }, (_, i) => (balls[i] ? ballChip(balls[i]) : el('span', { class: 'hck-ball todo' }))));
+      dots.setAttribute('aria-label', balls.length ? `This over: ${balls.map((ball) => (ball.out ? 'wicket' : ball.bat)).join(', ')}` : 'New over');
+    });
+    once('lamps', `${view.wickets}|${now.wickets}`, () => {
+      const inHand = view.wickets - now.wickets;
+      lamps.replaceChildren(...Array.from({ length: view.wickets }, (_, i) => el('i', { class: i < inHand ? 'lit' : '' })));
+      lamps.setAttribute('aria-label', `${plural(inHand, 'wicket')} in hand`);
+      lamps.classList.toggle('last', inHand === 1 && view.wickets > 1);
+    });
   }
 
-  function renderSide(part, seat, pick, state, role) {
-    once(`who-${role}`, `${seat}|${player(seat)?.uid}|${msg.you}`, () => {
-      part.who.replaceChildren(face(seat, 44), el('span', { class: 'hck-name', text: label(seat) }),
-        el('span', { class: 'hck-role', text: role === 'bat' ? 'Striker' : 'Bowler' }));
+  function walkIn(part) {
+    part.walking = true;
+    clearTimeout(walkTimer);
+    walkTimer = setTimeout(() => {
+      batter.walking = false;
+      bowler.walking = false;
+      render();
+    }, WALK_MS);
+    if (reduced()) return;
+    const from = part === batter ? -110 : 110;
+    part.node.animate?.([{ transform: `translateX(${from}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration: 500, easing: 'cubic-bezier(.2, 1.2, .4, 1)' });
+  }
+
+  function setSign(part, n, state) {
+    once(part === batter ? 'sign-bat' : 'sign-bowl', `${n}|${state}`, () => {
+      part.sign.className = `hck-sign ${state}`;
+      part.sign.replaceChildren(hand(n));
     });
+  }
+
+  function renderPlayer(part, seat, figures, spokenFigures) {
+    const { view } = msg;
+    const changed = part.seat !== null && part.seat !== seat;
+    part.seat = seat;
     part.node.classList.toggle('t0', teamOf(seat) === 0);
     part.node.classList.toggle('t1', teamOf(seat) === 1);
-    once(`sign-${role}`, `${pick}|${state}`, () => {
-      part.sign.className = `hck-sign ${state}`;
-      part.sign.replaceChildren(hand(pick));
-      part.num.textContent = state === 'ready' ? 'Locked' : (pick ? String(pick) : '?');
+    once(part === batter ? 'face-bat' : 'face-bowl', `${seat}|${player(seat)?.uid}|${msg.you}`, () => {
+      part.face.replaceChildren(avatar(player(seat), 34));
+      part.name.textContent = msg.you === seat ? 'You' : nameOf(seat);
     });
+    part.figures.textContent = figures;
+    part.figures.setAttribute('aria-label', spokenFigures);
+    if (changed && !onShow() && view.log.length) walkIn(part);
   }
 
-  function renderStage() {
+  function renderPitch() {
     const { view } = msg;
-    const last = view.log[view.log.length - 1];
-    const showLast = last && (view.phase === 'done' || msg.status !== 'playing' || (revealing && !view.picked.length));
-    stage.hidden = view.battingTeam == null;
-    if (stage.hidden) return;
-    stage.classList.toggle('is-out', !!showLast && last.out);
-    if (showLast) {
-      const n = view.log.length;
-      renderSide(bat, last.striker, last.bat, `shown-${n}`, 'bat');
-      renderSide(bowl, last.bowler, last.bowl, `shown-${n}`, 'bowl');
-      mid.textContent = last.out ? 'OUT' : `+${last.bat}`;
-      quip.textContent = caption(last, n);
+    const ball = onShow();
+    const innings = screenInnings();
+    const now = tally(view.log, shown)[innings - 1];
+    const seats = ball ? [ball.striker, ball.bowler] : [view.striker, view.bowler];
+    if (seats[0] == null) return;
+    const bat = now.batting.get(seats[0]);
+    const fresh = bat?.out && (!ball || !!reveal);
+    const runs = fresh ? 0 : (bat?.runs ?? 0);
+    const faced = fresh ? 0 : (bat?.balls ?? 0);
+    const bowl = now.bowling.get(seats[1]) || { runs: 0, wickets: 0 };
+    renderPlayer(batter, seats[0], `${runs} (${faced})`, `${plural(runs, 'run')} off ${plural(faced, 'ball')}`);
+    renderPlayer(bowler, seats[1], `${bowl.wickets}-${bowl.runs}`, `${plural(bowl.wickets, 'wicket')} for ${plural(bowl.runs, 'run')}`);
+
+    const open = ball && (!reveal || reveal.opened);
+    pitch.classList.toggle('is-revealing', !!reveal);
+    pitch.classList.toggle('is-out', !!open && ball.out);
+    for (const [part, seat, role] of [[batter, seats[0], 'Batting'], [bowler, seats[1], 'Bowling']]) {
+      const locked = !ball && view.picked.includes(seat);
+      const own = !ball && msg.you === seat && mine?.ball === view.log.length ? mine.pick : 0;
+      if (open) setSign(part, part === batter ? ball.bat : ball.bowl, 'open');
+      else if (reveal) setSign(part, 0, 'pump');
+      else setSign(part, own, own ? 'own' : (locked ? 'ready' : 'idle'));
+      let tag = role;
+      if (open) tag = String(part === batter ? ball.bat : ball.bowl);
+      else if (reveal) tag = '...';
+      else if (locked || own) tag = 'Ready ✓';
+      else if (part.walking) tag = part === batter ? 'New batter' : 'New bowler';
+      part.tag.textContent = tag;
+      part.tag.className = `hck-tag${open ? ' number' : ''}${locked || own ? ' ready' : ''}${part.walking && !ball ? ' walk' : ''}`;
+    }
+    if (open) {
+      mid.textContent = ball.out ? 'OUT' : `+${ball.bat}`;
+      mid.className = `hck-mid verdict ${ball.out ? 'out' : ''}`;
+    } else if (!reveal) {
+      mid.textContent = 'VS';
+      mid.className = 'hck-mid';
+    }
+  }
+
+  function renderDock() {
+    const { view, you } = msg;
+    // The room is kept at the end, so the pitch does not jump while the last ball is on show.
+    dock.style.visibility = finished() && !reveal ? 'hidden' : '';
+    // While the fists pump, the roles are still those of the ball in the air.
+    const [striker, bowlerSeat] = reveal ? [onShow().striker, onShow().bowler] : [view.striker, view.bowler];
+    const batting = you != null && you === striker;
+    const inBall = you != null && (batting || you === bowlerSeat);
+    pad.hidden = !inBall;
+    waiting.hidden = inBall;
+    dock.className = `hck-dock${inBall ? (batting ? ' bat' : ' bowl') : ''}`;
+    const sent = mine?.ball === view.log.length ? mine.pick : 0;
+    const open = canPick();
+    buttons.forEach((button, i) => {
+      button.disabled = !open;
+      button.setAttribute('aria-pressed', String(sent === i + 1));
+    });
+    if (inBall) {
+      const role = batting ? 'You bat' : 'You bowl';
+      let todo = batting ? 'Pick your runs' : 'Guess their number';
+      if (reveal) todo = 'One, two, three...';
+      else if (sent || view.picked.includes(you)) todo = `Waiting for ${nameOf(batting ? bowlerSeat : striker)}`;
+      prompt.replaceChildren(el('b', { text: role }), el('span', { text: todo }));
       return;
     }
-    for (const [part, seat, role] of [[bat, view.striker, 'bat'], [bowl, view.bowler, 'bowl']]) {
-      const locked = view.picked.includes(seat);
-      const own = locked && msg.you === seat && mine?.ball === view.log.length ? mine.pick : 0;
-      renderSide(part, seat, own, own ? 'own' : (locked ? 'ready' : 'shake'), role);
-    }
-    mid.textContent = 'VS';
-    quip.textContent = view.picked.length === 1 ? 'One hand is locked in...' : 'Show your hands!';
-  }
-
-  function renderPad() {
-    const { view, you } = msg;
-    const live = msg.status === 'playing' && view.phase === 'play';
-    const batting = you === view.striker;
-    const inBall = live && you != null && (batting || you === view.bowler);
-    pad.hidden = !inBall;
-    const canPick = inBall && msg.turn.includes(you) && !view.picked.includes(you);
-    buttons.forEach((b) => { b.disabled = !canPick; });
-    hint.hidden = !live;
-    hint.classList.toggle('go', canPick);
-    if (!live) return;
-    if (canPick) hint.textContent = batting ? 'You bat! Pick your runs' : 'You bowl! Match their number';
-    else if (inBall) hint.textContent = 'Locked in. Waiting...';
-    else if (you == null) hint.textContent = 'You are in the stands';
-    else hint.textContent = teamOf(you) === view.battingTeam ? 'Cheer! Your turn to bat may come' : 'Cheer on your bowler!';
-  }
-
-  function renderStrip() {
-    const { view } = msg;
-    const balls = view.log.filter((b) => b.innings === view.innings);
-    strip.hidden = !balls.length;
-    once('strip', `${view.innings}|${balls.length}`, () => {
-      const overs = [];
-      for (let i = 0; i < balls.length; i += 6) {
-        overs.push(el('div', { class: 'hck-over' },
-          el('span', { class: 'hck-over-no', text: `Ov ${i / 6 + 1}` }),
-          balls.slice(i, i + 6).map(ballChip)));
-      }
-      strip.replaceChildren(...overs);
-      strip.scrollLeft = strip.scrollWidth;
+    const pending = [striker, bowlerSeat].filter((seat) => seat != null && !view.picked.includes(seat));
+    prompt.replaceChildren(el('span', {
+      text: you == null ? 'You are watching' : (teamOf(you) === sideOfInnings(screenInnings()) ? 'Cheer! You may bat soon' : 'Cheer on your bowler'),
+    }));
+    once('waiting', `${pending.join()}|${!!reveal}`, () => {
+      waiting.replaceChildren(
+        ...(reveal ? [] : pending.map((seat) => avatar(player(seat), 30))),
+        el('span', { text: reveal || !pending.length ? 'Here it comes...' : `Waiting for ${pending.map(nameOf).join(' and ')}` }));
     });
   }
 
-  function renderOrder() {
+  // ---- sheets
+
+  function renderSheets() {
+    if (!ui || !msg.view.card.innings.length) return;
     const { view } = msg;
-    order.hidden = view.phase !== 'play' || msg.status !== 'playing';
-    if (order.hidden) return;
-    const sideSeats = view.teams[view.battingTeam];
-    const rows = view.card.innings[view.card.innings.length - 1].batting;
-    once('order', `${view.battingTeam}|${view.striker}|${view.dropped.join()}|${rows.map((r) => `${r.seat}${r.out}${r.runs}`)}`, () => {
-      const at = sideSeats.indexOf(view.striker);
-      const next = [...sideSeats.slice(at + 1), ...sideSeats.slice(0, at)].find((s) => !view.dropped.includes(s));
-      order.replaceChildren(...sideSeats.map((seat) => {
-        const row = rows.find((r) => r.seat === seat);
-        let state = '';
-        if (view.dropped.includes(seat)) state = 'gone';
-        else if (seat === view.striker) state = 'on';
-        else if (seat === next) state = 'next';
-        else if (row?.out) state = 'out';
-        const word = { gone: 'Left', on: 'Batting', next: 'Next', out: 'Out', '': '' }[state];
-        return el('li', { class: state }, face(seat, 28), el('span', { text: label(seat) }),
-          row ? el('b', { text: `${row.runs} (${row.balls})` }) : null,
-          word ? el('i', { text: word }) : null);
-      }));
+    // They catch up once the ball is scored, so an open sheet cannot give it away.
+    if (reveal) return;
+    once('card', `${shown}|${view.phase}|${msg.players.map((p) => p?.uid).join()}`, () => {
+      cardSheet.replaceChildren(...view.card.innings.map((innings, i) => inningsSection(innings, i + 1)));
     });
+    once('order', `${shown}|${view.striker}|${view.phase}|${view.dropped.join()}`, () => {
+      orderSheet.replaceChildren(...[0, 1].map(orderList));
+    });
+    ui.sheet('card', { icon: '📋', label: 'Scorecard', content: cardSheet });
+    ui.sheet('order', { icon: '🏏', label: 'Batting order', content: orderSheet });
   }
 
   const table = (heads, rows) => el('table', {},
-    el('thead', {}, el('tr', {}, heads.map((h) => el('th', { scope: 'col', text: h })))),
+    el('thead', {}, el('tr', {}, heads.map((head) => el('th', { scope: 'col', text: head })))),
     el('tbody', {}, rows.map(([first, ...rest]) => el('tr', {},
-      el('th', { scope: 'row', text: first }), rest.map((v) => el('td', { text: String(v) }))))));
+      el('th', { scope: 'row', text: first }), rest.map((value) => el('td', { text: String(value) }))))));
 
-  function renderScorecard() {
-    const { view } = msg;
-    scorecard.hidden = !view.card.innings.length;
-    once('card', `${view.log.length}|${view.phase}|${msg.players.map((p) => p?.uid).join()}`, () => {
-      const parts = view.card.innings.map((i) => el('section', { class: `hck-innings t${i.team}` },
-        el('h3', { text: `${TEAMS[i.team]}  ${i.runs}/${i.wickets}  (${overText(i.balls)} ov)` }),
-        table(['Batting', 'R', 'B', '4s', '6s'], i.batting.map((r) => [
-          `${nameOf(r.seat)}${r.out ? '' : ' *'}`, r.runs, r.balls, r.fours, r.sixes])),
-        table(['Bowling', 'O', 'R', 'W'], i.bowling.map((r) => [nameOf(r.seat), overText(r.balls), r.runs, r.wickets])),
-        i.fow.length ? el('p', { class: 'hck-fow' }, el('b', { text: 'Fall of wickets: ' }),
-          i.fow.map((f) => `${f.score}/${f.wicket} ${nameOf(f.seat)} (${overText(f.balls)})`).join(', ')) : null));
-      sheets.replaceChildren(...parts);
-    });
+  function inningsSection(innings, number) {
+    const balls = msg.view.log.filter((ball) => ball.innings === number);
+    const overRows = [];
+    for (let i = 0; i < balls.length; i += 6) {
+      overRows.push(el('li', {}, el('span', { text: `Over ${i / 6 + 1}` }), balls.slice(i, i + 6).map(ballChip)));
+    }
+    return el('section', { class: `t${innings.team}` },
+      el('h3', { text: `${TEAMS[innings.team]} ${innings.runs}/${innings.wickets} (${overText(innings.balls)} ov)` }),
+      table(['Batting', 'R', 'B', '4s', '6s'], innings.batting.map((row) => [
+        `${nameOf(row.seat)}${row.out ? '' : ' *'}`, row.runs, row.balls, row.fours, row.sixes])),
+      table(['Bowling', 'O', 'R', 'W'], innings.bowling.map((row) => [nameOf(row.seat), overText(row.balls), row.runs, row.wickets])),
+      innings.fow.length ? el('p', { class: 'hck-fow' }, el('b', { text: 'Fall of wickets: ' }),
+        innings.fow.map((f) => `${f.score}/${f.wicket} ${nameOf(f.seat)} (${overText(f.balls)})`).join(', ')) : null,
+      el('ol', { class: 'hck-overlist', 'aria-label': 'Ball by ball' }, overRows.reverse()));
   }
 
-  // The winning side once the match is over, null for a tie or while it runs.
+  function orderList(team) {
+    const { view } = msg;
+    const seats = view.teams[team];
+    const batting = !finished() && view.battingTeam === team;
+    const rows = view.card.innings.find((innings) => innings.team === team)?.batting ?? [];
+    const at = seats.indexOf(view.striker);
+    const next = batting && [...seats.slice(at + 1), ...seats.slice(0, at)].find((seat) => !view.dropped.includes(seat));
+    return el('section', { class: `t${team}` },
+      el('h3', { text: batting ? `${TEAMS[team]} (batting)` : TEAMS[team] }),
+      el('ol', { class: 'hck-order' }, seats.map((seat) => {
+        const own = rows.filter((row) => row.seat === seat);
+        let state = '';
+        if (view.dropped.includes(seat)) state = 'Left';
+        else if (batting && seat === view.striker) state = 'Batting';
+        else if (seat === next) state = 'Next';
+        else if (own.at(-1)?.out) state = 'Out';
+        return el('li', { class: state.toLowerCase() }, avatar(player(seat), 28),
+          el('span', { text: msg.you === seat ? `${nameOf(seat)} (you)` : nameOf(seat) }),
+          own.length ? el('b', { text: own.map((row) => `${row.runs} (${row.balls})`).join(', ') }) : null,
+          state ? el('i', { text: state }) : null);
+      })));
+  }
+
+  // ---- the end
+
   function winningTeam() {
     const seats = msg.result?.winners;
     if (seats?.length) return teamOf(seats[0]);
@@ -271,109 +445,325 @@ export function mount(host, { send, nameOf }) {
     return msg.result?.draw || a === b ? null : (a > b ? 0 : 1);
   }
 
-  function renderWinner() {
+  function resultText() {
     const { view } = msg;
-    const over = view.phase === 'done' || msg.status === 'finished';
-    winner.hidden = !over;
-    if (!over) return;
     const team = winningTeam();
-    once('winner', `${team}|${view.card.mvp}`, () => {
-      const mvp = view.card.mvp;
-      winner.className = `hck-winner g-card ${team === null ? '' : `t${team}`}`;
-      winner.replaceChildren(
-        el('b', { class: 'hck-champ', text: team === null ? 'It is a tie!' : `${TEAMS[team]} win!` }),
-        mvp == null ? '' : el('div', { class: 'hck-mvp' }, face(mvp, 56),
-          el('span', { text: 'Player of the match' }), el('b', { text: label(mvp) })));
+    if (team === null) return 'It is a tie!';
+    const name = `${TEAMS[team]} won`;
+    if (view.phase !== 'done') return name;
+    const chasing = sideOfInnings(2);
+    if (team === chasing) return `${name} by ${plural(view.wickets - view.wkts[chasing], 'wicket')}`;
+    return `${name} by ${plural(view.scores[team] - view.scores[chasing], 'run')}`;
+  }
+
+  function renderEnd() {
+    const { view } = msg;
+    once('end', `${msg.status}|${view.phase}|${msg.players.map((p) => p?.uid).join()}|${msg.you}`, () => {
+      const points = new Map();
+      for (const innings of view.card.innings) {
+        for (const row of innings.batting) {
+          const total = points.get(row.seat) || { runs: 0, wickets: 0 };
+          total.runs += row.runs;
+          points.set(row.seat, total);
+        }
+        for (const row of innings.bowling) {
+          const total = points.get(row.seat) || { runs: 0, wickets: 0 };
+          total.wickets += row.wickets;
+          points.set(row.seat, total);
+        }
+      }
+      const value = (total) => total.runs + 10 * total.wickets;
+      const places = [...points]
+        .sort((a, b) => value(b[1]) - value(a[1]) || a[0] - b[0])
+        .slice(0, 3)
+        .map(([seat, total], i) => ({
+          player: player(seat),
+          rank: i + 1,
+          line: [total.runs || !total.wickets ? plural(total.runs, 'run') : '', total.wickets ? plural(total.wickets, 'wkt') : ''].filter(Boolean).join(', '),
+        }));
+      const team = winningTeam();
+      end.className = `hck-end${team === null ? '' : ` t${team}`}`;
+      end.replaceChildren(
+        podium({ title: resultText(), places, awards: awardsFor(view.card, msg.players) }),
+        el('p', { class: 'hck-finals' }, view.card.innings.map((innings) => el('span', {
+          class: `t${innings.team}`, text: `${TEAMS[innings.team]} ${innings.runs}/${innings.wickets} (${overText(innings.balls)})`,
+        }))));
     });
   }
 
-  function flyRuns(runs, team) {
-    if (reduced() || stage.hidden) return;
-    const from = mid.getBoundingClientRect();
-    const to = teams[team].runs.getBoundingClientRect();
-    const base = root.getBoundingClientRect();
-    const node = el('b', { class: 'hck-fly', 'aria-hidden': 'true', text: `+${runs}` });
-    node.style.left = `${from.left - base.left}px`;
-    node.style.top = `${from.top - base.top}px`;
-    root.append(node);
-    const move = `translate(${to.left - from.left}px, ${to.top - from.top}px)`;
-    const flight = node.animate?.([
-      { transform: 'translate(0, 0) scale(.6)' },
-      { transform: 'translate(0, -24px) scale(1.8)', offset: .3 },
-      { transform: `${move} scale(.8)`, opacity: .4 },
-    ], { duration: 1100, easing: 'ease-in', fill: 'forwards' });
-    if (flight) flight.onfinish = () => node.remove();
-    else node.remove();
-  }
-
   function render() {
-    renderBoard();
-    renderStage();
-    renderPad();
-    renderStrip();
-    renderOrder();
-    renderScorecard();
-    renderWinner();
+    const { view } = msg;
+    const tossing = (view.phase === 'toss' || view.phase === 'choose') && !finished();
+    const over = finished() && !reveal && !ending;
+    tossHost.hidden = !tossing;
+    game.hidden = tossing || over || view.battingTeam == null;
+    end.hidden = !over;
+    root.classList.toggle('is-revealing', !!reveal);
+    if (!game.hidden) {
+      renderBoard();
+      renderPitch();
+      renderDock();
+    }
+    if (over) renderEnd();
+    renderSheets();
+    mood();
   }
 
-  function celebrate(ball) {
-    const team = teamOf(ball.striker);
-    if (ball.out) {
-      sound('out');
-      stamp(stage, 'OUT!', 'bad');
+  // ---- sound and moments
+
+  // The crowd follows the tension; the heart only beats when the chase is nearly settled.
+  function tension() {
+    const { view } = msg;
+    const innings = screenInnings();
+    const now = tally(view.log, shown)[innings - 1];
+    const total = view.overs * 6;
+    const gone = now.balls / total;
+    if (innings === 1) return { level: .15 + .25 * gone, beat: false };
+    const need = view.target - now.runs;
+    const left = total - now.balls;
+    const open = need > 0 && need <= left * 6;
+    const lastWicket = view.wickets > 1 && view.wickets - now.wickets === 1;
+    return { level: .3 + .4 * gone + (need <= 12 ? .25 : 0), beat: open && (left <= 6 || lastWicket) };
+  }
+
+  function mood() {
+    if (msg.view.phase === 'toss' || msg.view.phase === 'choose' || (finished() && !reveal)) {
+      quiet();
       return;
     }
-    if (ball.bat === 6) {
-      sound('six');
-      stamp(stage, 'SIX!', 'gold');
-      confetti(root);
-    } else if (ball.bat === 4) {
-      sound('four');
-      stamp(stage, 'FOUR!', 'good');
-    } else sound('run');
-    flyRuns(ball.bat, team);
+    const { level, beat } = tension();
+    if (!roarTimer) crowd(level);
+    heartbeat(beat);
+  }
+
+  function roar() {
+    clearTimeout(roarTimer);
+    crowd(1);
+    roarTimer = setTimeout(() => {
+      roarTimer = null;
+      if (msg.status === 'playing' && !finished()) crowd(tension().level);
+    }, 1600);
+  }
+
+  function announce(ball) {
+    const { view } = msg;
+    const now = tally(view.log, shown)[ball.innings - 1];
+    const what = ball.out
+      ? `Both picked ${ball.bat}. ${nameOf(ball.striker)} is out.`
+      : `${nameOf(ball.striker)} ${ball.bat}, ${nameOf(ball.bowler)} ${ball.bowl}. ${plural(ball.bat, 'run')}.`;
+    spoken.textContent = `${what} ${TEAMS[sideOfInnings(ball.innings)]} ${now.runs} for ${now.wickets}.${finished() ? ` ${resultText()}` : ''}`;
+  }
+
+  // The moments of the ball that has just been scored.
+  function celebrateBall(ball) {
+    const { view, you } = msg;
+    const now = tally(view.log, shown)[ball.innings - 1];
+    const row = now.batting.get(ball.striker);
+    const last = view.log.slice(0, shown).filter((b) => b.innings === ball.innings);
+    const theirs = last.filter((b) => b.bowler === ball.bowler).slice(-3);
+    const hatTrick = ball.out && theirs.length === 3 && theirs.every((b) => b.out);
+    const maiden = last.length % 6 === 0 && last.slice(-6).every((b) => b.out);
+    const passed = (mark) => !ball.out && row.runs >= mark && row.runs - ball.bat < mark;
+    const rootingAgainst = you == null || teamOf(you) === teamOf(ball.striker);
+
+    let finale = '';
+    if (finished() && view.phase === 'done' && ball.innings === 2 && winningTeam() !== null) {
+      if (now.balls === view.overs * 6) finale = 'LAST BALL!';
+      else if (winningTeam() === sideOfInnings(2) && view.wickets > 1 && view.wickets - now.wickets === 1) finale = 'LAST WICKET!';
+    }
+
+    if (ball.out) {
+      sound('stumps');
+      sound(rootingAgainst ? 'groan' : 'react-gg');
+      buzz(rootingAgainst ? 'bad' : 'good');
+      shake(pitch, .7);
+      burst(pitch, { kind: 'dust' });
+    } else if (ball.bat >= 4) {
+      sound('bat-hard');
+      sound(ball.bat === 6 ? 'six' : 'four');
+      buzz('good');
+      roar();
+      burst(pitch, { kind: ball.bat === 6 ? 'star' : 'spark' });
+      if (ball.bat === 6) shake(pitch, .5);
+    } else {
+      sound('bat-soft');
+      buzz('tap');
+    }
+
+    const huge = finale || (hatTrick && 'HAT-TRICK!') || (passed(100) && 'HUNDRED!');
+    if (huge) {
+      sound('fanfare');
+      buzz('huge');
+      roar();
+      moment(root, huge, { level: 'huge', tone: 'gold' });
+    } else if (ball.out) {
+      moment(pitch, row.runs === 0 ? 'DUCK!' : 'OUT!', { level: 'medium', tone: 'bad' });
+      if (row.runs === 0) sound('react-duck');
+    } else if (passed(50)) {
+      moment(pitch, 'FIFTY!', { level: 'medium', tone: 'gold' });
+    } else if (ball.bat >= 4) {
+      moment(pitch, ball.bat === 6 ? 'SIX!' : 'FOUR!', { level: 'medium', tone: ball.bat === 6 ? 'gold' : 'good' });
+    } else {
+      moment(pitch, `+${ball.bat}`, { level: 'small', tone: 'good' });
+    }
+    if (maiden) moment(pitch, 'MAIDEN!', { level: 'medium', tone: 'good' });
+  }
+
+  function celebrateResult() {
+    if (celebrated) return;
+    celebrated = true;
+    const team = winningTeam();
+    quiet();
+    if (team === null) return;
+    if (msg.you != null) sound(teamOf(msg.you) === team ? 'win' : 'lose');
+    confetti(root);
+  }
+
+  function showBreak() {
+    const { view } = msg;
+    const chasing = sideOfInnings(2);
+    breakCard.className = `hck-break t${chasing}`;
+    breakCard.replaceChildren(
+      el('span', { class: 'hck-break-title', text: 'Innings break' }),
+      el('span', { text: `${TEAMS[chasing]} need` }),
+      el('b', { text: String(view.target) }),
+      el('span', { text: `from ${plural(view.overs * 6, 'ball')}` }));
+    breakCard.hidden = false;
+    sound('turn');
+    clearTimeout(breakTimer);
+    breakTimer = setTimeout(closeBreak, BREAK_MS);
+  }
+
+  function closeBreak() {
+    clearTimeout(breakTimer);
+    breakCard.hidden = true;
+  }
+
+  // ---- the reveal
+
+  function stopReveal() {
+    revealTimers.forEach(clearTimeout);
+    revealTimers = [];
+  }
+
+  function startReveal() {
+    const index = msg.view.log.length - 1;
+    shown = index;
+    reveal = { index, opened: false };
+    holding = false;
+    clearTimeout(holdTimer);
+    closeBreak();
+    stopReveal();
+    const later = (ms, run) => revealTimers.push(setTimeout(run, ms));
+    const still = reduced();
+    if (still) {
+      mid.textContent = '...';
+    } else {
+      ['1', '2', '3'].forEach((count, i) => later(i * BEAT_MS, () => {
+        mid.textContent = count;
+        mid.className = 'hck-mid count';
+        mid.animate?.([{ transform: 'scale(1.7)' }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+        sound('tap');
+        buzz('tap');
+      }));
+    }
+    later(still ? STILL_OPEN_MS : OPEN_MS, () => {
+      reveal.opened = true;
+      sound('hit');
+      renderPitch();
+    });
+    later(still ? STILL_SETTLE_MS : SETTLE_MS, settle);
+  }
+
+  // The score catches up with the hands.
+  function settle() {
+    if (!reveal) return;
+    stopReveal();
+    shown = reveal.index + 1;
+    reveal = null;
+    const ball = msg.view.log[shown - 1];
+    holding = true;
+    holdTimer = setTimeout(() => {
+      holding = false;
+      render();
+    }, HOLD_MS);
+    if (finished()) {
+      ending = true;
+      endTimer = setTimeout(() => {
+        ending = false;
+        render();
+        celebrateResult();
+      }, ENDING_MS);
+    }
+    render();
+    announce(ball);
+    celebrateBall(ball);
+    if (!finished() && ball.innings !== msg.view.innings) breakTimer = setTimeout(showBreak, BREAK_DELAY_MS);
+    // Balls that arrived during the reveal are shown next, not lost.
+    if (msg.view.log.length > shown) {
+      if (document.hidden) catchUp();
+      else startReveal();
+      render();
+    }
+  }
+
+  function catchUp() {
+    stopReveal();
+    clearTimeout(holdTimer);
+    clearTimeout(endTimer);
+    reveal = null;
+    holding = false;
+    ending = false;
+    shown = msg.view.log.length;
+  }
+
+  function onHidden() {
+    if (!document.hidden || !msg || !reveal) return;
+    catchUp();
+    render();
+  }
+
+  function intro() {
+    const { view } = msg;
+    versus(root, view.teams.map((seats, team) => ({ name: TEAMS[team], players: seats.map(player) })),
+      `${plural(view.overs, 'over')}, ${plural(view.wickets, 'wicket')}`);
   }
 
   function update(next) {
     if (!next?.view?.teams) return;
+    const first = msg === null;
     msg = next;
     const { view } = msg;
     toss.update(msg);
-    tossHost.hidden = msg.status === 'finished' && view.toss?.choice == null;
-    const balls = view.log.length;
-    const fresh = seen !== null && balls > seen;
-    const switched = seen !== null && view.innings !== innings;
-    seen = balls;
-    innings = view.innings;
-    if (fresh) {
-      revealing = true;
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        revealing = false;
-        render();
-        if (switched && msg.view.phase === 'play') stamp(stage, 'SWITCH!', 'gold');
-      }, REVEAL_MS);
+    // A state with no events is a fresh start after a lost connection: a pick that never arrived may be sent again.
+    if (!msg.events?.length && !view.picked.includes(msg.you)) mine = null;
+    const total = view.log.length;
+    if (first) {
+      shown = total;
+      celebrated = finished();
+    } else if (total > shown && !reveal) {
+      if (document.hidden) catchUp();
+      else startReveal();
     }
+    const started = !first && phase !== 'play' && view.phase === 'play' && total === 0;
+    phase = view.phase;
     render();
-    if (fresh) celebrate(view.log[balls - 1]);
-
-    const over = view.phase === 'done' || msg.status === 'finished';
-    if (over && ended !== true) {
-      scorecard.open = true;
-      if (ended === false) {
-        const team = winningTeam();
-        const won = msg.you != null && team === teamOf(msg.you);
-        if (msg.you != null && team !== null) sound(won ? 'win' : 'lose');
-        if (team !== null) confetti(root);
-      }
-    }
-    ended = over;
+    if (started && !document.hidden) intro();
+    // Over without a last ball to reveal: someone resigned or left.
+    if (finished() && !reveal && !ending) celebrateResult();
   }
+
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onHidden);
 
   return {
     update,
     destroy() {
-      clearTimeout(timer);
+      stopReveal();
+      for (const timer of [holdTimer, endTimer, breakTimer, roarTimer, walkTimer]) clearTimeout(timer);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onHidden);
+      quiet();
       toss.destroy();
       root.remove();
     },

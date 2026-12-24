@@ -109,7 +109,7 @@ Table `{t:'react', r}` with `r` in `gg bro clutch duck rip fire lol sus`, from a
 - Renderers keep `mount(host, {send, nameOf}) -> {update(msg), destroy()}`. `send(move)`; `nameOf(seatNumberOrPlayer)`.
 - `js/games/fx.js` exports: `reduced() -> bool`; `muted()`, `setMuted(bool)`; `sound(name)` with name in `pick coin run four six out win lose move capture dice card hit` (WebAudio, silent when muted, never throws); `confetti(host)`; `stamp(host, text, tone)` big short-lived slap-on word, tone `good|bad|gold`; `REACTIONS: [{id, label, face}]` for the eight ids; `sticker(id) -> Node` (original inline SVG/CSS art with caption); `avatar(player, size) -> Node` (the person's portrait if the app has one, else coloured initials); `flyReaction(host, id, name)`.
 - `js/games/toss.js` exports `mountToss(host, {send, nameOf, choices:[{id,label}]}) -> {update(msg), destroy()}`: shows the coin, heads/tails for the caller, the two choices for the winner, waiting text for the rest, a flip animation; hides itself (`hidden`) when `msg.view.phase` is `play` or `done`, after letting a just-finished flip end.
-- CSS: `css/arcade.css` (shared game look: `.games` scoped colour variables `--g-pink --g-sun --g-sky --g-lime --g-grape --g-ink --g-card`, buttons `.g-btn`, cards `.g-card`, fx), `css/arcade-lobby.css`, `css/game-cricket.css`, `css/game-chess.css`, `css/game-board.css` (ludo, uno, penfight). Light and dark, phone first, 44px targets, motion off under `prefers-reduced-motion`.
+- CSS: `css/arcade.css` (shared game look: `.games` scoped colour variables `--g-pink --g-sun --g-sky --g-lime --g-grape --g-ink --g-card`, buttons `.g-btn`, cards `.g-card`, fx), `css/arcade-lobby.css`, `css/game-cricket.css`, `css/game-chess.css`, `css/game-ludo.css`, `css/game-uno.css`, `css/game-pen.css`. Light and dark, phone first, 44px targets, motion off under `prefers-reduced-motion`.
 - Routes: `#/games` lobby, `#/games/history`, `#/games/history/<id>`, `#/games/<tableId>`.
 
 # Online list, voice, move logs, photo info (overrides anything above that differs)
@@ -139,3 +139,68 @@ Engines keep `state.log` (tolerate a stored state without it), add every action 
 `id` = `p[0-9a-f]{8}`, looked up in `state/catalog.json`; missing or `pending` -> 404.
 - `GET /api/photo/<id>` -> `{ok:true, source:'upload'|'facebook'|'archive', uploader:{pid,label}|null, original:boolean}`. `facebook` = name starts `fb-`. The uploader uid is the catalog's `uploader`, else the `status/uploads/<uid>.json` that lists the photo as live; `pid`/`label` come from Firestore `users/<uid>`, read with the service account (`_shared/uploads.js`). `POST /api/admin/upload-coins` pays every approved upload not yet paid. `original` = `originals/<file>` exists in storage. The uid is never returned.
 - `GET /api/photo/<id>?download=1` -> that file as an attachment, camera metadata (EXIF, XMP, GPS) removed, orientation kept. Never serves `originals/uploads/raw/`.
+
+# Games v3: wickets, UNO call and rounds, rematch, voice server, common voice room (overrides anything above that differs)
+
+Stored tables from before v3 keep working: every new stored field is read with a default, and the data version stays 2.
+
+## Options (Hub `table.new`)
+- handcricket `{overs?: 1|2|5|10, wickets?: 1..10}`; defaults `{overs: 2, wickets: 3}`. uno `{stack?: boolean, rounds?: 1|2|3}`; defaults `{stack: false, rounds: 1}`. The other games take no options. An unknown key or value -> `bad_message`. The complete object, defaults filled in, goes to the lobby entry, `/init` and `state.options`.
+
+## handcricket
+- `create` takes `wickets`. When it is missing, the old rule holds: the size of the bigger side.
+- The batting order goes round again as often as needed. A batter who comes back after being out gets a **new** row in `card.innings[].batting`, so one seat may have several rows, in batting order; a row with `out: true` never changes again. `mvp` counts all rows of a seat.
+
+## Moves out of turn: `anytime`
+- Optional engine function `anytime(state, seat, move) -> boolean`: true when `engine.move` would accept this move from this seat although it may not be its turn. It never throws. Table asks it first; such a move is applied, saved and broadcast with its events, but leaves the deadline, the alarm, `misses` and the ranked move count alone. Dropped seats are refused.
+
+## uno
+- State view adds: `options: {stack, rounds}`, `called: seat|null`, `exposed: seat|null`, `pending: number`, `round: number` (from 1), `roundWins: [n per seat]`, `lastRound: {winner, round}|null`.
+- **Call.** `{say: true}` is an `anytime` move for a seat that is to move and holds exactly 2 cards (sets `called`), or that is `exposed` (clears `exposed`). A seat whose play leaves it with 1 card becomes `exposed` unless it is `called`. `called` is cleared when that play is made, or when the turn passes on.
+- **Catch.** `{catch: true}` is an `anytime` move for any other seat still in the game while someone is `exposed`: that seat draws 2, `exposed` becomes null. Events `[{type:'catch', seat: catcher, target, n}]`, and `last` is that event. Log: `{s: target, a: 'draw', n}`.
+- `exposed` also ends as soon as anyone makes a normal move (play, draw, pass, timeout). `say` gives `[{type:'say', seat}]`, does not change `last`, and is not logged.
+- **Stacking** (`stack: true`): a +2 or +4 adds to `pending` and the turn goes to the next seat, who may play a +2 on a +2, a +4 on either (the "no card of the current colour" rule does not apply then), or `{draw: true}`, which takes all `pending` cards and ends the turn (`last: {type:'draw', seat, n}`). `legal` lists exactly these. A timeout takes the cards. With `stack: false` nothing changes.
+- **Rounds.** Emptying the hand wins the round: `roundWins[seat] += 1`. At `rounds` wins the game is over. Otherwise a new round is dealt at once to all seats still in the game: new shuffled deck, 7 cards each, `dir` 1, `pending` 0, the round's winner starts, `round += 1`, `lastRound = {winner, round: <the round just won>}`. Events get `{type:'round', seat, round}` after the play; log `{s, a: 'round'}`. `last` stays the winning play. No `round` event, log entry or `lastRound` for the win that ends the game. A final +2 or +4 makes nobody draw.
+- Record: details add `options` and, with more than one round, `roundWins`; the summary then ends with `, rounds 2-1-0`.
+- When the seat facing `pending` leaves the game, the penalty is cancelled.
+
+## Rematch (Table)
+- `{t:'rematch'}` from a seat that is still in the finished game (not dropped) toggles nothing: it adds that seat's vote. Anyone else: `not_seated`; not finished: `illegal`. `state.rematch` is the list of seats that voted (`[]` when none).
+- It is complete when every remaining seat with an open socket has voted, at least `min` of those votes are from people with an open socket, and team games have both sides. Only those people play. This is also checked when a socket opens or closes. Then the Table asks Hub `POST /rematch {game, private, host, players, options, invited}` (players = the voters in seat order, `team` kept; host = the old host if voting, else the first voter) -> `{ok, id}`. The Hub lists the table as `playing` and calls Table `/init` with `start: true` and `players`, which begins the game at once. `/init` keeps `invited`, to which all players of the old table are added.
+- Everyone connected then gets `{t:'rematch', id}`. It happens once only: the id is kept in `data.rematchId`, later votes, and a voter who connects again, only get the same message.
+
+## Voice server: `src/voice-room.js` (used by Table and Hub)
+Each person sends one audio track to Cloudflare Realtime SFU and pulls the others from it. The Worker makes every SFU call. Secrets `SFU_APP_ID`, `SFU_APP_SECRET`, `TURN_KEY_ID`, `TURN_KEY_TOKEN` never reach a browser, a log or an error message.
+
+`createVoiceRoom({env, max, sockets, send, maySpeak, startMuted})` -> `{peers(closing), broadcast(closing), handle(ws, user, input), left(ws), kick(uid), silence(uid), owns(t)}`
+- `sockets(closing) -> [{ws, user}]` are the open sockets allowed here; `maySpeak(user) -> boolean`, default always true. `env.fetch ?? fetch` makes the HTTP calls. `handle` returns an error code or undefined (maybe a promise).
+- All membership is in the socket attachment, so it survives hibernation: `user.voice = {muted, at, live?, pub?: {session, n}, sub?: session}`. After every `await` the attachment is read again before it is written. SFU calls for one session run one after another.
+- `{t:'voice', peers:[{uid, pid, label, muted, live?}]}`: `live` is a number that is present only once the person's audio is flowing and changes with every new publication, so listeners know to pull again. Session ids are never sent.
+
+Client -> server (each with a client-made number `rid`, echoed in the answer; failures `{t:'voice.error', rid, code}`):
+- `voice.join`, `voice.leave`, `voice.mute {muted}` as before, no rid. Joining with `startMuted` begins muted. Unmuting when `maySpeak` is false -> `error voice_muted`.
+- `voice.ice {rid}` -> `{t:'voice.ice', rid, sfu: boolean, iceServers}`. Without the SFU secrets: `sfu: false` and only Cloudflare STUN. With SFU but no TURN key, or TURN failing: STUN only. TTL 6 hours.
+- `voice.publish {rid, sdp, mid}` -> new session, `tracks/new` local track `mic` -> `{t:'voice.published', rid, sdp}`. Refused with `voice_muted` when `maySpeak` is false.
+- `voice.ready {rid}` after the publisher's connection is up -> sets `live` and broadcasts -> `{t:'voice.done', rid}`.
+- `voice.pull {rid, uids:[1..30], fresh: boolean}` -> tracks of people in **this** room who are `live`, into the caller's own receiving session (`fresh` makes a new one) -> `{t:'voice.offer', rid, sdp, tracks:[{uid, live, mid}|{uid, code}]}`. `sdp` is null when no track could be pulled.
+- `voice.answer {rid, sdp}` -> `renegotiate` -> `{t:'voice.done', rid}`.
+- `voice.close {rid, mids:[string]}` -> force-closes tracks in the caller's own receiving session -> `voice.done`.
+- `voice.signal` still works when the SFU is not configured (direct calls, `js/voice.js`).
+- Codes: `not_in_voice`, `voice_muted`, `voice_off` (no SFU), `gone` (session dead: start over), `busy` (temporary: retry), `bad_message`.
+- `voice.publish`, `voice.answer` and `voice.signal` messages may be up to 65536 characters; everything else keeps 4096.
+- When a person leaves, closes, is kicked or is silenced, their published track is force-closed on the SFU (best effort).
+
+SFU API: base `https://rtc.live.cloudflare.com/v1/apps/<SFU_APP_ID>`, `Authorization: Bearer <SFU_APP_SECRET>`. `POST /sessions/new` (no body) -> `{sessionId}`. `POST /sessions/<id>/tracks/new` with `{sessionDescription:{type:'offer',sdp}, tracks:[{location:'local', mid, trackName:'mic'}]}` or `{tracks:[{location:'remote', sessionId, trackName:'mic'}]}` -> `{sessionDescription, tracks:[{mid, trackName, sessionId, errorCode?}], requiresImmediateRenegotiation}`. `PUT .../renegotiate {sessionDescription:{type:'answer',sdp}}`. `PUT .../tracks/close {tracks:[{mid}], force:true}`. HTTP 200 may hold failed tracks. HTTP 410, or 4xx `session_error`, means `gone`; 425, 429 and 5xx mean `busy`. TURN: `POST https://rtc.live.cloudflare.com/v1/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers` with `{ttl}` -> `{iceServers:[...]}`.
+
+## Common voice room (Hub)
+- The same module with `max` 30, `startMuted`, and `maySpeak` false while the person has a chat mute. `hello` adds `voice: {on: boolean, peers}`; `on` is false without the SFU secrets, and then `voice.join` -> `error voice_off`.
+- Admin only: `{t:'voice.kick', uid}` removes someone (they get `{t:'voice.kicked'}`), `{t:'voice.silence', uid}` mutes them and drops their track (they get `{t:'voice.silenced'}`). An admin's chat `mute` with minutes > 0 also silences. Others get `error not_admin`.
+- Nothing about voice is written to storage.
+
+## Browser v3
+- `js/voice-sfu.js`: `createVoiceSfu({send, uid, onChange, ice, startMuted})` with the interface of `createVoice` plus `setVolume(uid, 0..1)`, `canSetVolume`, `devices()` -> `[{id, label}]`, `setDevice(id)`, `device`, `setHold(bool)`, `hold`, `press(bool)`, `quality` (`'good'|'weak'|'lost'|null`). `ice` is the answer to `voice.ice`. With `startMuted` the microphone is asked for only at the first unmute.
+- `js/voice.js` also exports `openVoice(options)`: the same interface, which asks `voice.ice` on join and then uses the SFU version or the direct one.
+- `js/games/shell.js`: `enterFullscreen()`, `leaveFullscreen()`, `toggleFullscreen()`, `canFullscreen`, `onFullscreen(fn) -> off`, `keepAwake(bool)`, `openSheet({title, content, onClose}) -> {close, node}`, `closeSheets()`.
+- Board renderers: `mount(host, {send, nameOf, ui})`. `ui = {sheet(name, {icon, label, content}) , badge(name, text)}`: `sheet` adds (or updates) a button in the table's top bar that opens `content` in a bottom sheet; `content` is a node the renderer keeps updating. The history replay calls renderers without `ui`, so every use is optional.
+- The board host `.gm-play` is a size container (`container: play / size`) with a definite height. A board must fit it with `cqw`/`cqh`/`cqmin` at 320x420 CSS px and up, without scrolling.
+- `js/games/fx.js` adds: `moment(host, text, {level: 'small'|'medium'|'huge', tone})`, `buzz(pattern)`, `duck(bool)`, `crowd(level 0..1)` and `heartbeat(bool)` (both stop on mute, on hidden pages and with `quiet()`), `quiet()`, `versus(host, sides, line)`, `podium({title, places, awards})`, `shake(host, strength)`, `burst(host, {x, y, kind, count})`. `stamp`, `confetti` and `sound` keep working.

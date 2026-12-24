@@ -1,24 +1,57 @@
 // Pen fight on a school desk. The server simulates each flick; this file only draws and replays it.
-import { el } from '../util.js';
-import { avatar, confetti, reduced, sound, stamp } from './fx.js';
+import { el, plural } from '../util.js';
+import { avatar, burst, buzz, confetti, heartbeat, moment, podium, quiet, reduced, shake, sound, versus } from './fx.js';
+import { closeSheets } from './shell.js';
 
 // Table and pen sizes match the server simulation.
 const WIDTH = 100;
 const HEIGHT = 60;
 const HALF = 7;
+const MAX_FLICKS = 60;
 // Floor drawn around the desk, so a fallen pen has somewhere to go.
-const PAD = 7;
-const VIEW_W = WIDTH + PAD * 2;
-const VIEW_H = HEIGHT + PAD * 2;
-const GRAB_PIXELS = 24;
-const FULL_DRAG = 35;
+const PAD = 8;
+// Dragging, in CSS pixels: how close a finger must be to pick up the pen, and how close to it cancels.
+const GRAB_PIXELS = 30;
+const CANCEL_PIXELS = 30;
+// The server sends a frame every five steps of 1/120 s.
 const FRAME_MS = 1000 / 24;
+const SLOW_RATE = 0.3;
+const ZOOM = 1.55;
 const FALL_MS = 700;
-const SPARK_MS = 450;
-const PEN_COLOURS = [['#ff7a8a', '#e0223f', '#8d0f26'], ['#7fc4ff', '#1f6fe0', '#0c3a86']];
+const WOBBLE_MS = 700;
+const END_DELAY_MS = 1500;
+// A pen this close to an edge is teetering.
+const EDGE = 5;
+const MAX_SPLATS = 8;
+const INKS = ['#c4123a', '#1557b8'];
+const COLOURS = [['#e0223f', '#8d0f26'], ['#1f6fe0', '#0c3a86']];
+const DESKS = ['classroom', 'exam'];
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const isOff = (pen) => pen.x < 0 || pen.x > WIDTH || pen.y < 0 || pen.y > HEIGHT;
+const edgeGap = (pen) => Math.min(pen.x, WIDTH - pen.x, pen.y, HEIGHT - pen.y);
+const degrees = (radians) => (radians * 180) / Math.PI;
+const radians = (angle) => (angle * Math.PI) / 180;
+
+function svg(tag, attrs, ...kids) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, value);
+  node.append(...kids);
+  return node;
+}
+
+function hashOf(text) {
+  return [...String(text)].reduce((hash, letter) => (hash * 31 + letter.codePointAt(0)) >>> 0, 7);
+}
+
+// The same numbers on every phone, so everyone sees the same ink.
+function seeded(seed) {
+  let state = seed || 1;
+  return () => {
+    state = (state * 48271) % 2147483647;
+    return state / 2147483647;
+  };
+}
 
 function closestOn(pen, x, y) {
   const ax = Math.cos(pen.a);
@@ -27,7 +60,7 @@ function closestOn(pen, x, y) {
   return { x: pen.x + ax * along, y: pen.y + ay * along };
 }
 
-// Where two pens are nearest, for placing the sparks.
+// Where two pens are nearest, for placing the ink.
 function contactPoint([one, two]) {
   let best = null;
   for (let t = -HALF; t <= HALF; t += 1) {
@@ -40,505 +73,848 @@ function contactPoint([one, two]) {
   return best;
 }
 
-export function mount(host, { send, nameOf }) {
-  const status = el('p', { class: 'px-status', role: 'status' });
-  const legend = el('ul', { class: 'plain bg-seats' });
-  const canvas = el('canvas', { class: 'px-table', role: 'img', 'aria-label': 'Pen fighting table' });
+function framePens(frames, position) {
+  const low = Math.floor(position);
+  const high = Math.min(low + 1, frames.length - 1);
+  const part = position - low;
+  const mix = (i) => frames[low][i] + (frames[high][i] - frames[low][i]) * part;
+  return [0, 3].map((i) => ({ x: mix(i), y: mix(i + 1), a: mix(i + 2) }));
+}
 
-  function slider(icon, label, min, max, value, unit) {
-    const output = el('output', null, `${value}${unit}`);
-    const input = el('input', {
-      type: 'range',
-      min,
-      max,
-      step: 1,
-      value,
-      'aria-label': label,
-      oninput: () => {
-        output.textContent = `${input.value}${unit}`;
-        aim = sliderAim();
-        draw();
-      },
+// What happens during one flick: the hit, who falls when, and the moments worth slowing down for.
+function readFlick(view) {
+  const { frames } = view;
+  const last = frames.length - 1;
+  const pensAt = frames.map((_, i) => framePens(frames, i));
+  const flicker = 1 - view.current;
+  const target = view.current;
+  const moved = (frame, seat) => [0, 1, 2].some((i) => frames[frame][seat * 3 + i] !== frames[0][seat * 3 + i]);
+  const touch = frames.findIndex((_, i) => moved(i, 0) && moved(i, 1));
+  let hit = null;
+  if (touch >= 0) {
+    const travelled = pensAt.slice(touch, touch + 4).map((pens, i) => {
+      const before = pensAt[Math.max(0, touch + i - 1)][target];
+      return Math.hypot(pens[target].x - before.x, pens[target].y - before.y);
     });
-    input.value = String(value);
-    const row = el('label', { class: 'px-slider' }, el('span', { 'aria-hidden': 'true', title: label }, icon), input, output);
-    const set = (next) => {
-      input.value = String(Math.round(next));
-      output.textContent = `${input.value}${unit}`;
+    hit = {
+      frame: touch,
+      strength: clamp(Math.max(...travelled) / 3, 0.15, 1),
+      ...contactPoint(framePens(frames, Math.max(0, touch - 0.5))),
     };
-    return { row, input, set };
   }
+  const falls = [0, 1].map((seat) => {
+    if (!view.out[seat]) return null;
+    const frame = pensAt.findIndex((pens) => isOff(pens[seat]));
+    return frame < 0 ? last : frame;
+  });
+  const teeters = [0, 1].filter((seat) => !view.out[seat] && moved(last, seat) && edgeGap(view.pens[seat]) < EDGE);
+  const slows = [];
+  for (const seat of [0, 1]) {
+    if (falls[seat] !== null) slows.push({ seat, from: falls[seat] - 5, to: falls[seat] + 2 });
+    else if (teeters.includes(seat)) {
+      let arrive = last;
+      while (arrive > 0 && edgeGap(pensAt[arrive - 1][seat]) < EDGE) arrive -= 1;
+      slows.push({ seat, from: arrive - 2, to: Math.min(last, arrive + 6) });
+    }
+  }
+  return { frames, pensAt, flicker, hit, falls, teeters, slows };
+}
 
-  const angle = slider('🧭', 'Angle', -180, 180, 0, '°');
-  const power = slider('💪', 'Power', 5, 100, 40, '%');
-  const offset = slider('🎯', 'Hit point', -100, 100, 0, '%');
-  const flickButton = el('button', { type: 'button', class: 'px-flick', onclick: () => flick(sliderAim()) }, 'Flick! 👉');
-  const controls = el('div', { class: 'px-controls', hidden: true },
-    el('p', { class: 'px-help' }, '☝️ Drag your pen. Longer = harder.'),
-    el('details', { class: 'px-fine' }, el('summary', null, 'Sliders'), angle.row, power.row, offset.row),
-    flickButton);
-  const root = el('section', { class: 'bg-root px' }, status, legend, canvas, controls);
-  host.append(root);
+// ---- the desks, in table units
 
+function doodle(x, y, ...kids) {
+  return svg('g', { class: 'px-doodle', 'data-x': x, 'data-y': y }, ...kids);
+}
+
+const scribble = (d, extra) => svg('path', { d, class: 'px-pencil', ...extra });
+
+function word(text, size, x = 0, y = 0) {
+  const node = svg('text', { x, y, 'font-size': size, 'text-anchor': 'middle', class: 'px-word' });
+  node.textContent = text;
+  return node;
+}
+
+function classroomArt() {
+  const grain = Array.from({ length: 30 }, (_, i) => {
+    let d = `M0 ${i * 2 + 1}`;
+    for (let x = 10; x <= WIDTH; x += 10) d += ` L${x} ${(i * 2 + 1 + Math.sin(x * 0.07 + i * 1.7) * 0.9).toFixed(2)}`;
+    return d;
+  }).join(' ');
+  return [
+    svg('path', { d: grain, class: 'px-grain' }),
+    svg('path', { d: 'M0 20H100M0 40H100', class: 'px-joint' }),
+    scribble('M58 6l9 3M60 5l8 6M30 52l12-2M44 26l5 7M90 34l-7 4'),
+    doodle(14, 46, scribble('M-2-5v10M2-5v10M-5-2h10M-5 2h10M-4.5-4.5l2 2M-2.5-4.5l-2 2M3 3l2 2M5 3l-2 2'), svg('circle', { r: 1.2, class: 'px-pencil' })),
+    doodle(86, 13, scribble('M0-5L1.5-1.5 5-1.5 2.2 1 3.2 4.6 0 2.5-3.2 4.6-2.2 1-5-1.5-1.5-1.5Z')),
+    doodle(13, 14, svg('circle', { cy: -3.5, r: 1.8, class: 'px-pencil' }), scribble('M0-1.7V3M-3 0h6M0 3l-2.5 3M0 3l2.5 3')),
+    doodle(84, 45, word('2 + 2 = 5', 4), scribble('M-9 2.5q9 2 18 0')),
+    doodle(50, 14, word('no cheating!!', 3.4)),
+    doodle(50, 46, scribble('M-7 0l14-5-4 9-3-3Z M0 1l7-6')),
+  ];
+}
+
+function examArt() {
+  return [
+    svg('rect', { x: 4, y: 4, width: 92, height: 52, rx: 1.5, class: 'px-inlay' }),
+    scribble('M24 22l8 2M66 44l10-3M40 50l5 3M72 8l-6 5'),
+    doodle(83, 45, svg('rect', { x: -12, y: -4.5, width: 24, height: 9, rx: 1, class: 'px-slip' }), word('ROLL No. ____', 2.9, 0, 1)),
+    doodle(17, 14, svg('rect', { x: -11, y: -4, width: 22, height: 8, rx: 1, class: 'px-pencil' }), word('SILENCE', 3.6, 0, 1.3)),
+    doodle(16, 46, ...[-6, -2, 2, 6].map((x, i) => svg('circle', { cx: x, r: 1.5, class: i === 2 ? 'px-filled' : 'px-pencil' })), word('Q.7', 2.8, 0, -3)),
+    doodle(82, 14, svg('circle', { r: 6, class: 'px-pencil', 'stroke-dasharray': '2 1' }), scribble('M-1 0h2M0-1v2M0 0l4.2-4.2')),
+    doodle(50, 14, word('all the best :)', 3.4)),
+    doodle(50, 46, word('(a² + b²) = ?', 3.2)),
+  ];
+}
+
+function makeDesk(kind) {
+  return svg('g', { class: `px-desk ${kind}` },
+    svg('rect', { x: 1, y: 2.4, width: WIDTH, height: HEIGHT, rx: 3, class: 'px-cast' }),
+    svg('rect', { x: -0.9, y: -0.9, width: WIDTH + 1.8, height: HEIGHT + 1.8, rx: 3, class: 'px-rim' }),
+    svg('rect', { x: 0, y: 0, width: WIDTH, height: HEIGHT, rx: 2, class: 'px-top' }),
+    ...(kind === 'exam' ? examArt() : classroomArt()),
+    ...[[2.5, 2.5], [WIDTH - 2.5, 2.5], [2.5, HEIGHT - 2.5], [WIDTH - 2.5, HEIGHT - 2.5]]
+      .map(([cx, cy]) => svg('circle', { cx, cy, r: 0.8, class: 'px-screw' })));
+}
+
+function makeSplat(x, y, ink, seed) {
+  const random = seeded(seed);
+  const drops = Array.from({ length: 9 }, () => {
+    const angle = random() * Math.PI * 2;
+    const far = 1.6 + random() * 3.6;
+    return svg('circle', { cx: x + Math.cos(angle) * far, cy: y + Math.sin(angle) * far, r: 0.25 + random() * 0.65 });
+  });
+  return svg('g', { class: 'px-splat', fill: ink }, svg('circle', { cx: x, cy: y, r: 1.4 + random() * 0.6 }), ...drops);
+}
+
+function makePen(seat) {
+  const [main, dark] = COLOURS[seat];
+  const rect = (x, y, width, height, rx, fill) => svg('rect', { x, y, width, height, rx, fill });
+  const shadow = svg('g', { class: 'px-shade' }, rect(-HALF - 0.8, -1.3, HALF * 2 + 1.8, 2.6, 1.3, '#000'));
+  const glow = svg('path', { d: `M${-HALF} 0H${HALF}`, class: 'px-glow' });
+  const digit = svg('text', { 'text-anchor': 'middle', 'font-size': 2, class: 'px-digit', fill: dark }, String(seat + 1));
+  const body = svg('g', null,
+    rect(-HALF - 0.4, -1.3, HALF * 2 - 1.8, 2.6, 0.6, main),
+    rect(-HALF - 1, -1.1, 1.2, 2.2, 0.5, dark),
+    rect(1.2, -1.5, 4, 3, 0.6, '#20232e'),
+    svg('path', { d: `M5.2-1.2L${HALF + 0.6}-.3V.3L5.2 1.2Z`, fill: '#e4e8f0' }),
+    rect(HALF + 0.4, -0.3, 0.9, 0.6, 0.2, dark),
+    rect(-HALF, -2, 5.4, 0.6, 0.3, '#eef1f7'),
+    rect(-HALF + 0.4, -0.9, HALF * 2 - 3.4, 0.45, 0.2, '#ffffff8c'),
+    svg('circle', { cx: -1.8, cy: 0, r: 1.25, fill: '#fff' }),
+    digit);
+  const danger = svg('circle', { r: HALF + 2.5, class: 'px-danger' });
+  const node = svg('g', { class: 'px-pen' }, shadow, svg('g', null, glow, body));
+  return { node, shadow, piece: node.lastChild, glow, digit, danger };
+}
+
+export function mount(host, { send, nameOf, ui }) {
   let message = null;
-  let seenFlicks = null;
+  let seen = 0;            // flicks already shown
   let replay = null;
-  let shown = null;
-  let drag = null;
-  let aim = null;
-  let wasMine = false;
-  let wasOver = null;
   let request = 0;
-  let sparks = [];
-  let falls = [null, null];
-  let desk = null;
+  let drag = null;
+  let aim = null;          // the flick being lined up: { angle, power, offset }
+  let wasMine = false;
+  let over = false;        // the result has been dealt with
+  let showEnd = false;
+  let endTimer = null;
+  let rotation = -90;      // degrees the desk is turned on screen
+  let deskKind = null;
+  let spokenKey = '';
+  let watched = false;     // seen every flick, so the awards may count them
+  let story = '';          // what the last flick did, in words
+  const stats = [{ hits: 0, teeters: 0 }, { hits: 0, teeters: 0 }];
+  const keys = new Map();
+  const listening = new AbortController();
+  const { signal } = listening;
 
+  // ---- the page
+
+  const view = () => message.view;
+  const bottomSeat = () => message?.you ?? 0;
+  const player = (seat) => message.players?.[seat] || { label: `Seat ${seat + 1}` };
   const seatName = (seat) => {
     if (seat === message.you) return 'You';
-    const player = message.players?.[seat];
-    return player ? nameOf(player) : `Seat ${seat + 1}`;
+    return message.players?.[seat] ? nameOf(message.players[seat]) : `Seat ${seat + 1}`;
   };
-
+  const owner = (seat) => (seat === message.you ? 'your' : `${seatName(seat)}'s`);
   const isMine = () => Boolean(message?.view?.pens)
     && message.you !== null
     && !message.result
     && !replay
     && message.turn?.includes(message.you);
 
-  function sliderAim() {
-    return {
-      angle: (Number(angle.input.value) * Math.PI) / 180,
+  function makePlate() {
+    const face = el('span', { class: 'px-face' });
+    const name = el('b', { class: 'px-name' });
+    const lives = el('span', { class: 'px-lives' });
+    const turn = el('span', { class: 'px-turn' });
+    const node = el('div', { class: 'px-plate' }, face, el('span', { class: 'px-who' }, name, lives), turn);
+    return { node, face, name, lives, turn };
+  }
+
+  const topPlate = makePlate();
+  const bottomPlate = makePlate();
+
+  const pens = [makePen(0), makePen(1)];
+  const deskLayer = svg('g');
+  const splats = svg('g');
+  const trails = svg('g');
+  const aimLayer = svg('g', { class: 'px-aim' });
+  const camera = svg('g', null, deskLayer, splats, trails,
+    pens[0].danger, pens[1].danger, pens[0].node, pens[1].node, aimLayer);
+  const world = svg('g', null, camera);
+  const picture = svg('svg', { class: 'px-scene', 'aria-hidden': 'true', preserveAspectRatio: 'xMidYMid meet' }, world);
+  const powerText = el('b', {});
+  const powerBar = el('i', {});
+  const hud = el('div', { class: 'px-hud', hidden: true, 'aria-hidden': 'true' }, powerText, el('span', { class: 'px-meter' }, powerBar));
+  const arena = el('div', { class: 'px-arena', role: 'application' }, picture, hud);
+
+  const hint = el('span', { class: 'px-hint' });
+  const count = el('span', { class: 'px-count' });
+  const foot = el('p', { class: 'px-foot' }, hint, count);
+  const end = el('div', { class: 'px-end', hidden: true });
+  const spoken = el('p', { class: 'px-sr', role: 'status' });
+  const root = el('section', { class: 'px' }, topPlate.node, arena, bottomPlate.node, foot, end, spoken);
+  host.append(root);
+
+  // ---- the keyboard and slider way to play
+
+  function slider(label, min, max, value, unit) {
+    const output = el('output', null, `${value}${unit}`);
+    const input = el('input', { type: 'range', min, max, step: 1, value, 'aria-label': label });
+    input.value = String(value);
+    const set = (next) => {
+      input.value = String(Math.round(next));
+      output.textContent = `${input.value}${unit}`;
+    };
+    input.addEventListener('input', () => {
+      set(Number(input.value));
+      aimFromSliders();
+    }, { signal });
+    const row = el('label', { class: 'px-slider' }, el('span', null, label), input, output);
+    return { row, input, set };
+  }
+
+  // Direction is as seen on screen: 0 is straight up the desk, positive is to the right.
+  const direction = slider('Direction', -180, 180, 0, '°');
+  const power = slider('Power', 5, 100, 40, '%');
+  const offset = slider('Hit point', -100, 100, 0, '%');
+  const flickButton = el('button', { type: 'button', class: 'px-flick' }, 'Flick!');
+  const controls = el('div', { class: 'px-controls' },
+    el('p', null, 'On the desk you can also use the arrow keys, comma and full stop for the hit point, and Enter to flick.'),
+    direction.row, power.row, offset.row, flickButton);
+  flickButton.addEventListener('click', () => {
+    aimFromSliders();
+    closeSheets();
+    flick(aim);
+  }, { signal });
+  if (ui) ui.sheet('pen-aim', { icon: '🎯', label: 'Aim with sliders', content: controls });
+  const fine = ui ? null : el('details', { class: 'px-fine' }, el('summary', null, 'Aim with sliders'), controls);
+  if (fine) root.append(fine);
+
+  const straight = () => -90 - rotation;
+
+  function aimFromSliders() {
+    if (!isMine()) return;
+    aim = {
+      angle: radians(((Number(direction.input.value) + straight() + 540) % 360) - 180),
       power: Number(power.input.value) / 100,
       offset: Number(offset.input.value) / 100,
     };
+    drawAim();
+  }
+
+  function setSliders(move) {
+    direction.set(((degrees(move.angle) - straight() + 540) % 360) - 180);
+    power.set(move.power * 100);
+    offset.set(move.offset * 100);
   }
 
   function flick(move) {
-    if (!isMine()) return;
+    if (!isMine() || !move) return;
     sound('pick');
     send(move);
+    aim = null;
+    drawAim();
   }
 
-  function grabPoint(pen, move) {
-    const reach = move.offset * HALF;
-    return { x: pen.x + Math.cos(pen.a) * reach, y: pen.y + Math.sin(pen.a) * reach };
+  // ---- drawing
+
+  function once(id, key, build) {
+    if (keys.get(id) === key) return;
+    keys.set(id, key);
+    build();
   }
 
-  // ---- drawing, all in table units
-
-  function box(context, x, y, w, h, r, fill) {
-    context.fillStyle = fill;
-    context.beginPath();
-    if (context.roundRect) context.roundRect(x, y, w, h, r);
-    else context.rect(x, y, w, h);
-    context.fill();
+  // Turns the desk so your pen is nearest you, standing up on a tall board and lying down on a wide one.
+  function layout() {
+    if (!message) return;
+    const width = arena.clientWidth;
+    const height = arena.clientHeight;
+    if (!width || !height) return;
+    const long = WIDTH + PAD * 2;
+    const short = HEIGHT + PAD * 2;
+    const tall = Math.min(width / short, height / long) > Math.min(width / long, height / short);
+    const seat = bottomSeat();
+    // The sliders speak in screen directions, so they are re-read when the desk turns.
+    const tableAngle = radians(Number(direction.input.value) + straight());
+    rotation = tall ? (seat ? 90 : -90) : (seat ? 180 : 0);
+    const [boxWidth, boxHeight] = tall ? [short, long] : [long, short];
+    picture.setAttribute('viewBox', `${WIDTH / 2 - boxWidth / 2} ${HEIGHT / 2 - boxHeight / 2} ${boxWidth} ${boxHeight}`);
+    world.setAttribute('transform', `rotate(${rotation} ${WIDTH / 2} ${HEIGHT / 2})`);
+    for (const node of deskLayer.querySelectorAll('.px-doodle')) {
+      node.setAttribute('transform', `translate(${node.dataset.x} ${node.dataset.y}) rotate(${-rotation})`);
+    }
+    direction.set(((degrees(tableAngle) - straight() + 540) % 360) - 180);
+    drawPens();
+    drawAim();
   }
 
-  function paintDesk(context) {
-    box(context, -PAD, -PAD, VIEW_W, VIEW_H, 0, '#4a4f63');
-    for (let x = -PAD; x < WIDTH + PAD; x += 9) {
-      for (let y = -PAD; y < HEIGHT + PAD; y += 9) {
-        if ((Math.round((x + y) / 9) & 1) === 0) box(context, x, y, 9, 9, 0, '#545a70');
+  function placePen(seat, pen, fall, wobble) {
+    const { node, shadow, piece, digit, danger } = pens[seat];
+    // A fallen pen tumbles and shrinks towards the floor, and ends exactly where the server left it.
+    const angle = degrees(pen.a) + Math.sin(fall * Math.PI) * 50 + wobble;
+    const size = 1 - 0.34 * fall;
+    const lift = 0.9 + Math.sin(fall * Math.PI) * 4;
+    const turn = radians(rotation);
+    const dx = Math.sin(turn) * lift;
+    const dy = Math.cos(turn) * lift;
+    shadow.setAttribute('transform', `translate(${pen.x + dx} ${pen.y + dy}) rotate(${angle}) scale(${size})`);
+    piece.setAttribute('transform', `translate(${pen.x} ${pen.y}) rotate(${angle}) scale(${size})`);
+    digit.setAttribute('transform', `translate(-1.8 0) rotate(${-angle - rotation}) translate(0 .72)`);
+    node.classList.toggle('is-down', fall > 0.6);
+    danger.setAttribute('cx', pen.x);
+    danger.setAttribute('cy', pen.y);
+    danger.classList.toggle('is-on', !replay && !fall && edgeGap(pen) < EDGE);
+  }
+
+  function drawPens(now = performance.now()) {
+    if (!message?.view?.pens) return;
+    const moving = replay ? framePens(replay.frames, replay.position) : view().pens;
+    moving.forEach((pen, seat) => {
+      let fall = view().out[seat] ? 1 : 0;
+      let wobble = 0;
+      if (replay) {
+        fall = replay.fellAt[seat] === null ? 0 : clamp((now - replay.fellAt[seat]) / FALL_MS, 0, 1);
+        if (replay.wobbleAt !== null && replay.teeters.includes(seat)) {
+          const age = clamp((now - replay.wobbleAt) / WOBBLE_MS, 0, 1);
+          wobble = Math.sin(age * Math.PI * 6) * (1 - age) * 9;
+        }
       }
-    }
-    box(context, 1, 2.6, WIDTH, HEIGHT, 3, 'rgb(0 0 0 / .4)');
-    box(context, -0.8, -0.8, WIDTH + 1.6, HEIGHT + 2.8, 3, '#7a4a21');
-    const wood = context.createLinearGradient(0, 0, WIDTH, HEIGHT);
-    wood.addColorStop(0, '#e3ac63');
-    wood.addColorStop(0.5, '#cf9048');
-    wood.addColorStop(1, '#b97b38');
-    box(context, 0, 0, WIDTH, HEIGHT, 2, wood);
-    context.save();
-    context.beginPath();
-    context.rect(0, 0, WIDTH, HEIGHT);
-    context.clip();
-    context.strokeStyle = 'rgb(105 55 15 / .22)';
-    context.lineWidth = 0.25;
-    for (let i = 0; i < 34; i += 1) {
-      const y = i * 1.85;
-      context.beginPath();
-      context.moveTo(0, y);
-      for (let x = 10; x <= WIDTH; x += 10) context.lineTo(x, y + Math.sin(x * 0.07 + i * 1.7) * 1.1);
-      context.stroke();
-    }
-    context.strokeStyle = 'rgb(80 40 10 / .45)';
-    context.lineWidth = 0.35;
-    for (const y of [20, 40]) {
-      context.beginPath();
-      context.moveTo(0, y);
-      context.lineTo(WIDTH, y);
-      context.stroke();
-    }
-    // Scratches left behind by generations of bored students.
-    context.strokeStyle = 'rgb(60 30 10 / .35)';
-    context.beginPath();
-    for (const d of [3, 6]) {
-      context.moveTo(8 + d, 46);
-      context.lineTo(8 + d, 55);
-      context.moveTo(8, 46 + d);
-      context.lineTo(17, 46 + d);
-    }
-    context.stroke();
-    context.fillStyle = 'rgb(60 30 10 / .35)';
-    context.font = 'italic 700 3.6px "Comic Sans MS", cursive';
-    context.textAlign = 'left';
-    context.textBaseline = 'alphabetic';
-    context.fillText('BACKBENCHERS ♛', 70, 55);
-    context.fillText('no cheating!!', 8, 9);
-    context.restore();
-    context.fillStyle = '#5b3a1c';
-    for (const [x, y] of [[2.5, 2.5], [WIDTH - 2.5, 2.5], [2.5, HEIGHT - 2.5], [WIDTH - 2.5, HEIGHT - 2.5]]) {
-      context.beginPath();
-      context.arc(x, y, 0.8, 0, Math.PI * 2);
-      context.fill();
-    }
-  }
-
-  function drawPen(context, pen, seat, fall) {
-    const [light, main, dark] = PEN_COLOURS[seat];
-    context.save();
-    context.translate(pen.x, pen.y);
-    if (fall > 0) {
-      const outX = pen.x < 0 ? -1 : pen.x > WIDTH ? 1 : 0;
-      const outY = pen.y < 0 ? -1 : pen.y > HEIGHT ? 1 : 0;
-      context.translate(outX * fall * 2, outY * fall * 2 + fall * fall * 2);
-      context.globalAlpha = 1 - fall * 0.45;
-      context.scale(1 - fall * 0.45, 1 - fall * 0.45);
-    }
-    context.rotate(pen.a + fall * 2.4);
-    // Shadow sits lower than the pen, and further as it falls.
-    context.save();
-    context.translate(0.7 + fall * 3, 0.9 + fall * 3);
-    box(context, -HALF - 0.8, -1.2, HALF * 2 + 1.8, 2.4, 1.2, 'rgb(0 0 0 / .3)');
-    context.restore();
-    const barrel = context.createLinearGradient(0, -1.3, 0, 1.3);
-    barrel.addColorStop(0, light);
-    barrel.addColorStop(0.45, main);
-    barrel.addColorStop(1, dark);
-    box(context, -HALF - 0.4, -1.2, HALF * 2 - 1.8, 2.4, 0.5, barrel);
-    box(context, -HALF - 1, -1.05, 1.1, 2.1, 0.5, dark);
-    box(context, 1.2, -1.4, 4, 2.8, 0.5, '#20232e');
-    context.fillStyle = '#d8dce6';
-    context.beginPath();
-    context.moveTo(5.2, -1.1);
-    context.lineTo(HALF + 0.6, -0.25);
-    context.lineTo(HALF + 0.6, 0.25);
-    context.lineTo(5.2, 1.1);
-    context.fill();
-    box(context, HALF + 0.4, -0.25, 0.8, 0.5, 0.2, dark);
-    // Cap clip and shine.
-    box(context, -HALF, -1.85, 5.4, 0.55, 0.25, '#e9ecf4');
-    box(context, -HALF + 0.4, -0.8, HALF * 2 - 3.4, 0.4, 0.2, 'rgb(255 255 255 / .55)');
-    context.fillStyle = '#fff';
-    context.beginPath();
-    context.arc(-1.8, 0.1, 1.05, 0, Math.PI * 2);
-    context.fill();
-    context.translate(-1.8, 0.1);
-    context.rotate(-pen.a - fall * 2.4);
-    context.fillStyle = dark;
-    context.font = '800 1.8px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(String(seat + 1), 0, 0.1);
-    context.restore();
-  }
-
-  function drawAim(context, pen, move) {
-    const from = grabPoint(pen, move);
-    const length = move.power * FULL_DRAG;
-    const colour = `hsl(${Math.round(120 * (1 - move.power))} 95% 48%)`;
-    context.save();
-    context.translate(from.x, from.y);
-    context.rotate(move.angle);
-    context.lineJoin = 'round';
-    context.beginPath();
-    context.moveTo(0, -0.35);
-    context.lineTo(length, -0.7 - move.power * 1.2);
-    context.lineTo(length, -2 - move.power * 1.6);
-    context.lineTo(length + 3.8, 0);
-    context.lineTo(length, 2 + move.power * 1.6);
-    context.lineTo(length, 0.7 + move.power * 1.2);
-    context.lineTo(0, 0.35);
-    context.closePath();
-    context.fillStyle = colour;
-    context.strokeStyle = '#fff';
-    context.lineWidth = 0.5;
-    context.stroke();
-    context.fill();
-    context.restore();
-    context.fillStyle = '#fff';
-    context.strokeStyle = '#1b1b28';
-    context.lineWidth = 0.9;
-    context.font = '900 4.2px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    const text = `${Math.round(move.power * 100)}%${move.power > 0.85 ? ' 🔥' : ''}`;
-    const x = clamp(from.x, 6, WIDTH - 6);
-    const y = from.y < 12 ? from.y + 6 : from.y - 6;
-    context.strokeText(text, x, y);
-    context.fillText(text, x, y);
-  }
-
-  function drawSpark(context, spark, age) {
-    context.save();
-    context.translate(spark.x, spark.y);
-    context.globalAlpha = 1 - age;
-    context.lineCap = 'round';
-    for (let i = 0; i < 12; i += 1) {
-      const a = (i * Math.PI) / 6 + 0.3;
-      const reach = 2 + age * (i % 2 ? 7 : 11);
-      context.strokeStyle = ['#fff', '#ffd84a', '#ff6a2a'][i % 3];
-      context.lineWidth = 0.7 * (1 - age) + 0.2;
-      context.beginPath();
-      context.moveTo(Math.cos(a) * reach * 0.5, Math.sin(a) * reach * 0.5);
-      context.lineTo(Math.cos(a) * reach, Math.sin(a) * reach);
-      context.stroke();
-    }
-    context.fillStyle = '#fff6c2';
-    context.beginPath();
-    context.arc(0, 0, 2.4 * (1 - age), 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-  }
-
-  function draw(now = performance.now()) {
-    const width = canvas.clientWidth;
-    if (!width) return;
-    const ratio = window.devicePixelRatio || 1;
-    const pixelWidth = Math.round(width * ratio);
-    const pixelHeight = Math.round((pixelWidth * VIEW_H) / VIEW_W);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-      desk = null;
-    }
-    const scale = pixelWidth / VIEW_W;
-    if (!desk) {
-      desk = el('canvas', { width: pixelWidth, height: pixelHeight });
-      const back = desk.getContext('2d');
-      back.setTransform(scale, 0, 0, scale, PAD * scale, PAD * scale);
-      paintDesk(back);
-    }
-    const context = canvas.getContext('2d');
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.drawImage(desk, 0, 0);
-    context.setTransform(scale, 0, 0, scale, PAD * scale, PAD * scale);
-    const view = message?.view;
-    if (!view?.pens) return;
-    const pens = shown || view.pens;
-    pens.forEach((pen, seat) => {
-      let fall = 0;
-      if (falls[seat] !== null) fall = reduced() ? 1 : clamp((now - falls[seat]) / FALL_MS, 0, 1);
-      else if (!replay && view.out[seat]) fall = 1;
-      drawPen(context, pen, seat, fall);
+      placePen(seat, pen, fall, wobble);
     });
-    for (const spark of sparks) drawSpark(context, spark, clamp((now - spark.at) / SPARK_MS, 0, 1));
-    if (aim && isMine()) drawAim(context, pens[message.you], aim);
+  }
+
+  function drawAim() {
+    const mine = isMine();
+    pens.forEach((pen, seat) => pen.glow.classList.toggle('is-on', mine && seat === message.you));
+    const move = mine ? aim : null;
+    const cancelling = Boolean(mine && drag && !drag.move && drag.pulled);
+    hud.hidden = !(move || cancelling);
+    aimLayer.replaceChildren();
+    if (!mine) return;
+    const pen = view().pens[message.you];
+    const reach = (drag ? drag.offset : move?.offset ?? 0) * HALF;
+    const from = { x: pen.x + Math.cos(pen.a) * reach, y: pen.y + Math.sin(pen.a) * reach };
+    if (drag) {
+      aimLayer.append(svg('circle', { cx: from.x, cy: from.y, r: CANCEL_PIXELS / drag.scale, class: `px-ring${cancelling ? ' is-on' : ''}` }));
+    }
+    if (drag?.move) {
+      aimLayer.append(
+        svg('path', { d: `M${from.x} ${from.y}L${drag.at.x} ${drag.at.y}`, class: 'px-pull' }),
+        svg('circle', { cx: drag.at.x, cy: drag.at.y, r: 2.2, class: 'px-knob' }));
+    }
+    hud.classList.toggle('is-cancel', cancelling);
+    hud.classList.toggle('is-low', Boolean(drag) && drag.screenY < 0.5);
+    if (cancelling) {
+      powerText.textContent = 'Let go to cancel';
+      powerBar.style.width = '0%';
+      return;
+    }
+    if (!move) return;
+    const length = 8 + move.power * 26;
+    const thick = 0.6 + move.power * 0.9;
+    const colour = `hsl(${Math.round(120 * (1 - move.power))} 95% 46%)`;
+    aimLayer.append(svg('path', {
+      d: `M2-.4L${length}-${thick}V-${thick + 1.6}L${length + 4.5} 0 ${length} ${thick + 1.6}V${thick}L2 .4Z`,
+      transform: `translate(${from.x} ${from.y}) rotate(${degrees(move.angle)})`,
+      fill: colour,
+      class: 'px-arrow',
+    }), svg('circle', { cx: from.x, cy: from.y, r: 1, class: 'px-knob' }));
+    powerText.textContent = `Power ${Math.round(move.power * 100)}%${Math.abs(move.offset) > 0.35 ? ', spin' : ''}`;
+    powerBar.style.width = `${Math.round(move.power * 100)}%`;
+    powerBar.style.background = colour;
+  }
+
+  function renderPlate(plate, seat) {
+    const joined = message.players?.[seat];
+    once(plate === topPlate ? 'top' : 'bottom', `${seat}|${joined?.uid}|${joined?.pid}|${message.you}`, () => {
+      plate.face.replaceChildren(joined ? avatar(joined, 34) : '');
+      plate.name.textContent = seatName(seat);
+    });
+    const out = !replay && view().out[seat];
+    const current = !replay && !message.result && view().current === seat;
+    plate.node.className = `px-plate s${seat}${current ? ' is-turn' : ''}${out ? ' is-out' : ''}`;
+    let lives = '1 pen left';
+    if (out) lives = 'No pens left';
+    else if (!replay && edgeGap(view().pens[seat]) < EDGE) lives = '1 pen left, on the edge!';
+    plate.lives.textContent = lives;
+    plate.turn.textContent = current ? (seat === message.you ? 'Your flick' : 'Flicking') : '';
+  }
+
+  function hintText() {
+    if (replay) return replay.slow ? 'Ooh...' : '';
+    if (message.result) return '';
+    if (isMine()) return drag ? 'Let go to flick. Slide back to cancel.' : 'Drag back from your pen, then let go.';
+    return `${seatName(view().current)} is aiming...`;
+  }
+
+  function render() {
+    const mine = isMine();
+    if (!mine) {
+      aim = null;
+      drag = null;
+    }
+    if (mine && !wasMine) {
+      const me = view().pens[message.you];
+      const them = view().pens[1 - message.you];
+      setSliders({ angle: Math.atan2(them.y - me.y, them.x - me.x), power: 0.4, offset: 0 });
+    }
+    wasMine = mine;
+    const ended = Boolean(message.result) && showEnd;
+    for (const node of [topPlate.node, arena, bottomPlate.node, foot]) node.hidden = ended;
+    end.hidden = !ended;
+    root.classList.toggle('is-revealing', Boolean(message.result) && !showEnd);
+    root.classList.toggle('is-mine', Boolean(mine));
+    arena.classList.toggle('is-aiming', Boolean(mine));
+    arena.setAttribute('aria-label', mine
+      ? 'Your flick. Left and right aim, up and down set power, comma and full stop move the hit point, Enter flicks, Escape cancels.'
+      : 'Pen fight desk');
+    arena.tabIndex = mine ? 0 : -1;
+    for (const input of [direction.input, power.input, offset.input, flickButton]) input.disabled = !mine;
+    if (fine) fine.hidden = !mine;
+    renderPlate(topPlate, 1 - bottomSeat());
+    renderPlate(bottomPlate, bottomSeat());
+    hint.textContent = hintText();
+    count.textContent = `Flick ${Math.min(MAX_FLICKS, view().flicks + (message.result || replay ? 0 : 1))} of ${MAX_FLICKS}`;
+    if (ended) renderEnd();
+    else layout();
+    speak();
+  }
+
+  // One line for screen readers, once the desk has come to rest.
+  function speak() {
+    if (replay) return;
+    const winner = message.result?.winners?.[0];
+    let next = isMine() ? 'Your flick.' : `${seatName(view().current)} to flick.`;
+    if (message.result) next = winner === undefined ? 'Draw.' : `${seatName(winner)} won.`;
+    const key = `${view().flicks}|${next}`;
+    if (key === spokenKey) return;
+    spokenKey = key;
+    spoken.textContent = `${story} ${next}`.trim();
+  }
+
+  // ---- what a flick does
+
+  function screenPoint(x, y) {
+    const matrix = camera.getScreenCTM();
+    if (!matrix) return {};
+    const point = new DOMPoint(x, y).matrixTransform(matrix);
+    const box = root.getBoundingClientRect();
+    return { x: point.x - box.left, y: point.y - box.top };
+  }
+
+  function addSplat(flickNumber, { flicker, hit }) {
+    splats.append(makeSplat(hit.x, hit.y, INKS[flicker], hashOf(`${message.id}:${flickNumber}`)));
+    while (splats.childElementCount > MAX_SPLATS) splats.firstChild.remove();
+  }
+
+  function clack(plan) {
+    addSplat(view().flicks, plan);
+    stats[plan.flicker].hits += 1;
+    sound('wood');
+    if (plan.hit.strength > 0.55) sound('hit');
+    buzz([Math.round(20 + plan.hit.strength * 60)]);
+    shake(arena, plan.hit.strength);
+    burst(root, { ...screenPoint(plan.hit.x, plan.hit.y), kind: 'spark', count: Math.round(6 + plan.hit.strength * 10) });
+  }
+
+  function fallMoment(plan, seat) {
+    const mine = seat === message.you;
+    sound('out');
+    sound(mine ? 'groan' : 'react-gg');
+    buzz(mine ? 'bad' : 'good');
+    const pen = view().pens[seat];
+    burst(root, { ...screenPoint(pen.x, pen.y), kind: 'dust' });
+    const both = view().out[0] && view().out[1];
+    if (both) moment(root, 'DOUBLE DROP!', { level: 'huge', tone: 'gold' });
+    else if (seat !== plan.flicker) moment(root, 'KNOCKED OFF!', { level: 'huge', tone: mine ? 'bad' : 'gold' });
+    else moment(root, 'OOPS!', { level: 'medium', tone: 'bad' });
+  }
+
+  function teeterMoment(plan) {
+    for (const seat of plan.teeters) stats[seat].teeters += 1;
+    sound('clock');
+    buzz('tap');
+    moment(root, 'On the edge!', { level: 'small', tone: 'gold' });
+  }
+
+  function storyOf(plan) {
+    const parts = [`${seatName(plan.flicker)} flicked.`];
+    if (plan.hit) parts.push(`It hit ${owner(1 - plan.flicker)} pen.`);
+    for (const seat of [0, 1]) {
+      if (view().out[seat]) parts.push(`${seat === message.you ? 'Your' : `${seatName(seat)}'s`} pen fell off.`);
+      else if (plan.teeters.includes(seat)) parts.push(`${seat === message.you ? 'Your' : `${seatName(seat)}'s`} pen is on the edge.`);
+    }
+    return parts.join(' ');
+  }
+
+  // Dotted paths, so the flick can be understood without watching it move.
+  function drawTrails(plan) {
+    trails.replaceChildren(...[0, 1].flatMap((seat) => {
+      const points = plan.pensAt.map((list) => list[seat]);
+      const first = points[0];
+      const last = points[points.length - 1];
+      if (first.x === last.x && first.y === last.y) return [];
+      return [svg('path', {
+        d: `M${points.map((pen) => `${pen.x} ${pen.y}`).join('L')}`,
+        stroke: INKS[seat],
+        class: 'px-trail',
+      }), svg('path', {
+        d: `M${first.x - Math.cos(first.a) * HALF} ${first.y - Math.sin(first.a) * HALF}L${first.x + Math.cos(first.a) * HALF} ${first.y + Math.sin(first.a) * HALF}`,
+        stroke: INKS[seat],
+        class: 'px-ghost',
+      })];
+    }));
+  }
+
+  // Shows the outcome of a flick at once.
+  function snap(plan) {
+    if (plan.hit) addSplat(view().flicks, plan);
+    if (document.hidden) return;
+    if (reduced()) drawTrails(plan);
+    if (plan.hit) sound('wood');
+    for (const seat of [0, 1]) {
+      if (plan.falls[seat] !== null) fallMoment(plan, seat);
+    }
+    if (plan.teeters.length) teeterMoment(plan);
   }
 
   // ---- replay
 
-  function framePens(frames, position) {
-    const low = Math.floor(position);
-    const high = Math.min(low + 1, frames.length - 1);
-    const part = position - low;
-    const mix = (i) => frames[low][i] + (frames[high][i] - frames[low][i]) * part;
-    return [0, 3].map((i) => ({ x: mix(i), y: mix(i + 1), a: mix(i + 2) }));
-  }
-
   function stopReplay() {
     cancelAnimationFrame(request);
     request = 0;
+    if (replay) heartbeat(false);
     replay = null;
-    shown = null;
-    sparks = [];
-    falls = [null, null];
+    camera.removeAttribute('transform');
   }
 
-  const movedSince = (frames, frame, seat) => [0, 1, 2].some((i) => frames[frame][seat * 3 + i] !== frames[0][seat * 3 + i]);
-
-  // The first frame where both pens have moved is the hit.
-  function findHit(frames) {
-    const frame = frames.findIndex((_, i) => movedSince(frames, i, 0) && movedSince(frames, i, 1));
-    return frame < 0 ? null : { frame, ...contactPoint(framePens(frames, Math.max(0, frame - 0.5))) };
-  }
-
-  function step(now) {
-    request = 0;
-    if (replay) {
-      replay.start ??= now;
-      const { frames } = replay;
-      const position = Math.min((now - replay.start) / FRAME_MS, frames.length - 1);
-      shown = framePens(frames, position);
-      if (replay.hit && position >= replay.hit.frame - 0.5) {
-        sparks.push({ x: replay.hit.x, y: replay.hit.y, at: now });
-        replay.hit = null;
-        sound('hit');
-        stamp(root, 'THWACK!', 'gold');
-      }
-      shown.forEach((pen, seat) => {
-        if (falls[seat] !== null || !isOff(pen)) return;
-        falls[seat] = now;
-        sound('out');
-        stamp(root, seat === message.you ? 'NOOO 😭' : 'YEET!', seat === message.you ? 'bad' : 'gold');
-      });
-      if (position >= frames.length - 1) {
-        replay = null;
-        shown = null;
-        refresh();
-      }
-    }
-    sparks = sparks.filter((spark) => now - spark.at < SPARK_MS);
-    draw(now);
-    const falling = falls.some((start) => start !== null && now - start < FALL_MS);
-    // A state update during the replay may already have asked for the next frame.
-    if (!request && (replay || sparks.length || falling)) request = requestAnimationFrame(step);
-  }
-
-  function startReplay(frames) {
+  // Ends a replay early; whatever it had not reached yet still leaves its ink.
+  function skipReplay() {
+    if (replay?.hit && !replay.clacked) addSplat(seen, replay);
     stopReplay();
-    sound('move');
-    if (reduced() || frames.length < 2) return;
-    shown = framePens(frames, 0);
-    replay = { frames, start: null, hit: findHit(frames) };
+  }
+
+  function startReplay(plan) {
+    replay = {
+      ...plan,
+      position: 0,
+      last: null,
+      clacked: false,
+      fellAt: [null, null],
+      slow: false,
+      wobbleAt: null,
+      zoom: 1,
+      focus: null,
+    };
+    sound('flick');
+    sound('slide');
+    if (plan.flicker === message.you) buzz('tap');
     request = requestAnimationFrame(step);
   }
 
-  // ---- state
-
-  function headline() {
-    const view = message.view;
-    if (!view?.pens) return 'Waiting for players.';
-    if (replay) return '💨';
-    if (message.result) {
-      const winner = message.result.winners?.[0];
-      if (winner === undefined) return 'Draw.';
-      return winner === message.you ? '🏆 You won.' : `🏆 ${seatName(winner)} won.`;
+  function step(now) {
+    const last = replay.frames.length - 1;
+    const elapsed = Math.min(now - (replay.last ?? now), 50);
+    replay.last = now;
+    const window = replay.slows.find(({ from, to }) => replay.position >= from && replay.position < to);
+    replay.position = Math.min(last, replay.position + (elapsed / FRAME_MS) * (window ? SLOW_RATE : 1));
+    if (Boolean(window) !== replay.slow) {
+      replay.slow = Boolean(window);
+      heartbeat(replay.slow);
+      hint.textContent = hintText();
     }
-    const whose = view.current === message.you ? 'Your flick!' : `${seatName(view.current)}…`;
-    return `${whose} ${view.flicks + 1}/60`;
+    if (replay.hit && !replay.clacked && replay.position >= replay.hit.frame - 0.5) {
+      replay.clacked = true;
+      clack(replay);
+    }
+    const list = framePens(replay.frames, replay.position);
+    for (const seat of [0, 1]) {
+      if (replay.fellAt[seat] !== null || replay.falls[seat] === null || replay.position < replay.falls[seat]) continue;
+      replay.fellAt[seat] = now;
+      fallMoment(replay, seat);
+    }
+    if (replay.position >= last && replay.wobbleAt === null && replay.teeters.length) {
+      replay.wobbleAt = now;
+      teeterMoment(replay);
+    }
+
+    if (window) replay.focus = list[window.seat];
+    const ease = Math.min(1, elapsed / 130);
+    replay.zoom += ((window ? ZOOM : 1) - replay.zoom) * ease;
+    if (replay.focus) {
+      // Zooming about the pen itself keeps it where it is on screen, however close to the edge.
+      const { x, y } = replay.focus;
+      camera.setAttribute('transform', `translate(${x} ${y}) scale(${replay.zoom}) translate(${-x} ${-y})`);
+    }
+    drawPens(now);
+
+    const falling = replay.fellAt.some((at) => at !== null && now - at < FALL_MS);
+    const wobbling = replay.wobbleAt !== null && now - replay.wobbleAt < WOBBLE_MS;
+    if (replay.position < last || falling || wobbling || replay.zoom > 1.02) {
+      request = requestAnimationFrame(step);
+      return;
+    }
+    stopReplay();
+    finish(END_DELAY_MS);
+    render();
   }
 
-  function finish() {
-    const over = Boolean(message.result);
-    if (over && wasOver === false) {
+  // ---- the end
+
+  function awards() {
+    const { flicks, out, pens: rest, current } = view();
+    const winner = message.result.winners?.[0];
+    const list = [];
+    // Someone gave up before a pen moved: there is nothing to give a prize for.
+    if (!flicks) return list;
+    const give = (seat, title, line) => {
+      if (list.length < 3) list.push({ title, player: player(seat), line });
+    };
+    if (winner === undefined) {
+      give(0, 'Unbreakable', `Still on the desk after ${plural(flicks, 'flick')}`);
+      give(1, 'Unshakeable', 'Never gave up');
+      return list;
+    }
+    const loser = 1 - winner;
+    if (out[0] && out[1]) give(loser, 'Full send', 'Both pens left the desk');
+    else if (out[loser] && current !== loser) give(loser, 'Free fall', 'Jumped off without any help');
+    if (out[loser] && flicks <= 4) give(winner, 'Speedrunner', `Done in ${plural(flicks, 'flick')}`);
+    if (!out[winner] && edgeGap(rest[winner]) < EDGE + 2) give(winner, 'Edge walker', 'Won right by the edge');
+    if (watched) {
+      for (const seat of [loser, winner]) {
+        if (stats[seat].teeters) give(seat, 'Cliffhanger', `Hung on the edge ${plural(stats[seat].teeters, 'time')}`);
+      }
+      const sharp = stats[0].hits >= stats[1].hits ? 0 : 1;
+      if (stats[sharp].hits > 1) give(sharp, 'Sharpshooter', plural(stats[sharp].hits, 'hit'));
+    }
+    if (flicks >= 10) give(loser, 'Tough pen', `Lasted ${plural(flicks, 'flick')}`);
+    if (!list.length) give(winner, 'Desk boss', 'Last pen standing');
+    return list;
+  }
+
+  function renderEnd() {
+    once('end', `${message.you}|${message.players?.map((joined) => joined?.uid).join()}`, () => {
+      const winner = message.result.winners?.[0];
+      const { out, flicks } = view();
+      const lineFor = (seat) => {
+        if (out[seat]) return 'fell off';
+        if (winner !== undefined && seat !== winner) return 'left the game';
+        return 'still on the desk';
+      };
+      const order = winner === undefined ? [0, 1] : [winner, 1 - winner];
+      const places = order.map((seat, i) => ({ player: player(seat), rank: winner === undefined ? 1 : i + 1, line: lineFor(seat) }));
+      let title = 'Draw';
+      if (winner !== undefined) title = winner === message.you ? 'You win!' : `${seatName(winner)} wins`;
+      end.className = `px-end${winner === undefined ? '' : ` s${winner}`}`;
+      end.replaceChildren(
+        podium({ title, places, awards: awards() }),
+        el('p', { class: 'px-finals', text: flicks ? `Over after ${plural(flicks, 'flick')}` : 'Over before the first flick' }));
+    });
+  }
+
+  // The result is only announced once the flick has played out.
+  function finish(delay) {
+    if (!message.result || over) return;
+    over = true;
+    quiet();
+    const reveal = () => {
+      showEnd = true;
       const winner = message.result.winners?.[0];
       if (message.you !== null && winner !== message.you) sound('lose');
       else {
         sound('win');
         confetti(root);
       }
-    }
-    wasOver = over;
-  }
-
-  function refresh() {
-    const view = message.view;
-    const mine = isMine();
-    status.textContent = headline();
-    legend.replaceChildren(...[0, 1].map((seat) => {
-      const player = view?.pens ? message.players?.[seat] : null;
-      const current = !replay && !message.result && view?.current === seat;
-      return el('li', { class: `bg-seat q${seat}${current ? ' is-turn' : ''}`, 'aria-current': current ? 'true' : null },
-        player ? avatar(player, 32) : null,
-        el('span', { class: 'bg-name' }, view?.pens ? seatName(seat) : 'waiting'),
-        el('span', { class: 'px-swatch', role: 'img', 'aria-label': `pen ${seat + 1}` }, String(seat + 1)),
-        !replay && view?.out?.[seat] ? el('span', null, '🕳️ off') : null);
-    }));
-    root.classList.toggle('is-mine', Boolean(mine));
-    controls.hidden = !mine;
-    canvas.classList.toggle('px-aiming', Boolean(mine));
-    if (mine && !wasMine) {
-      const me = view.pens[message.you];
-      const them = view.pens[1 - message.you];
-      angle.set((Math.atan2(them.y - me.y, them.x - me.x) * 180) / Math.PI);
-      aim = sliderAim();
-    }
-    if (!mine) {
-      aim = null;
-      drag = null;
-    }
-    wasMine = mine;
-    // The winner is only announced once the flick has played out.
-    if (!replay) finish();
-    draw();
+      render();
+    };
+    if (delay && !document.hidden) endTimer = setTimeout(reveal, delay);
+    else reveal();
   }
 
   // ---- drag to flick
 
   function tablePoint(event) {
-    const rect = canvas.getBoundingClientRect();
-    const unitsPerPixel = VIEW_W / canvas.clientWidth;
-    return {
-      x: (event.clientX - rect.left - canvas.clientLeft) * unitsPerPixel - PAD,
-      y: (event.clientY - rect.top - canvas.clientTop) * unitsPerPixel - PAD,
-      unitsPerPixel,
-    };
+    const matrix = world.getScreenCTM();
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    return { x: point.x, y: point.y, scale: Math.hypot(matrix.a, matrix.b) };
   }
 
-  canvas.addEventListener('pointerdown', (event) => {
+  function dropDrag() {
+    drag = null;
+    aim = null;
+    drawAim();
+    hint.textContent = hintText();
+  }
+
+  arena.addEventListener('pointerdown', (event) => {
     if (!isMine() || !event.isPrimary || event.button !== 0) return;
     const point = tablePoint(event);
-    const pen = message.view.pens[message.you];
+    const pen = view().pens[message.you];
     const near = closestOn(pen, point.x, point.y);
-    if (Math.hypot(point.x - near.x, point.y - near.y) > GRAB_PIXELS * point.unitsPerPixel) return;
+    if (Math.hypot(point.x - near.x, point.y - near.y) * point.scale > GRAB_PIXELS) return;
     event.preventDefault();
-    canvas.setPointerCapture(event.pointerId);
+    arena.setPointerCapture(event.pointerId);
     const along = (near.x - pen.x) * Math.cos(pen.a) + (near.y - pen.y) * Math.sin(pen.a);
-    drag = { id: event.pointerId, offset: clamp(along / HALF, -1, 1), move: null };
+    // The pull that gives full power: shorter on a small board.
+    const full = CANCEL_PIXELS + clamp(Math.min(arena.clientWidth, arena.clientHeight) * 0.3, 60, 110);
+    drag = { id: event.pointerId, offset: clamp(along / HALF, -1, 1), scale: point.scale, full, move: null, pulled: false };
     aim = null;
-    draw();
-  });
+    drawAim();
+    hint.textContent = hintText();
+  }, { signal });
 
-  canvas.addEventListener('pointermove', (event) => {
+  arena.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.id) return;
     const point = tablePoint(event);
-    const from = grabPoint(message.view.pens[message.you], drag);
-    const length = Math.hypot(point.x - from.x, point.y - from.y);
-    // A very short drag cancels the flick.
-    drag.move = length < 2 ? null : {
-      angle: Math.atan2(point.y - from.y, point.x - from.x),
-      power: clamp(length / FULL_DRAG, 0.05, 1),
+    const pen = view().pens[message.you];
+    const fromX = pen.x + Math.cos(pen.a) * drag.offset * HALF;
+    const fromY = pen.y + Math.sin(pen.a) * drag.offset * HALF;
+    const pull = Math.hypot(point.x - fromX, point.y - fromY) * drag.scale;
+    const box = arena.getBoundingClientRect();
+    drag.screenY = (event.clientY - box.top) / box.height;
+    drag.at = point;
+    drag.pulled ||= pull > CANCEL_PIXELS;
+    // Pulled back like a catapult: the pen goes the other way.
+    drag.move = pull <= CANCEL_PIXELS ? null : {
+      angle: Math.atan2(fromY - point.y, fromX - point.x),
+      power: clamp((pull - CANCEL_PIXELS) / (drag.full - CANCEL_PIXELS), 0.05, 1),
       offset: drag.offset,
     };
     aim = drag.move;
-    draw();
-  });
+    drawAim();
+  }, { signal });
 
-  canvas.addEventListener('pointerup', (event) => {
+  arena.addEventListener('pointerup', (event) => {
     if (!drag || event.pointerId !== drag.id) return;
     const { move } = drag;
-    drag = null;
+    dropDrag();
     if (!move) return;
-    angle.set((move.angle * 180) / Math.PI);
-    power.set(move.power * 100);
-    offset.set(move.offset * 100);
+    setSliders(move);
     flick(move);
-  });
+  }, { signal });
 
-  canvas.addEventListener('pointercancel', () => {
-    drag = null;
-    aim = null;
-    draw();
-  });
+  arena.addEventListener('pointercancel', dropDrag, { signal });
 
-  const observer = new ResizeObserver(() => draw());
-  observer.observe(canvas);
+  const KEY_STEPS = {
+    ArrowLeft: [direction, -5],
+    ArrowRight: [direction, 5],
+    ArrowUp: [power, 5],
+    ArrowDown: [power, -5],
+    ',': [offset, -20],
+    '.': [offset, 20],
+  };
+
+  arena.addEventListener('keydown', (event) => {
+    if (!isMine() || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape' && (aim || drag)) {
+      event.preventDefault();
+      dropDrag();
+      return;
+    }
+    if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+      event.preventDefault();
+      if (aim) flick(aim);
+      else aimFromSliders();
+      return;
+    }
+    const change = KEY_STEPS[event.key];
+    if (!change) return;
+    event.preventDefault();
+    const [control, amount] = change;
+    let value = Number(control.input.value) + amount;
+    if (control === direction) value = ((value + 540) % 360) - 180;
+    control.set(clamp(value, Number(control.input.min), Number(control.input.max)));
+    aimFromSliders();
+    spoken.textContent = `Direction ${direction.input.value}, power ${power.input.value} percent, hit point ${offset.input.value}.`;
+  }, { signal });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || !replay) return;
+    skipReplay();
+    finish(0);
+    render();
+  }, { signal });
+
+  const observer = new ResizeObserver(() => layout());
+  observer.observe(arena);
+
+  function intro() {
+    const sides = [0, 1].map((seat) => ({
+      name: nameOf(player(seat)),
+      players: [player(seat)],
+    }));
+    versus(root, sides, 'Knock the other pen off the desk');
+  }
+
+  function update(next) {
+    if (!next?.view?.pens) return;
+    const first = message === null;
+    message = next;
+    const { flicks, frames } = view();
+    const kind = DESKS[hashOf(message.id) % DESKS.length];
+    if (kind !== deskKind) {
+      deskKind = kind;
+      deskLayer.replaceChildren(makeDesk(kind));
+    }
+    if (first) {
+      // Joining midway shows the pens where they are.
+      seen = flicks;
+      watched = flicks === 0;
+      over = Boolean(message.result);
+      showEnd = over;
+    } else if (flicks !== seen) {
+      // States that pile up, or arrive unseen, are not acted out: only the last one is shown.
+      const busy = replay && replay.position < replay.frames.length - 5;
+      const inStep = flicks === seen + 1;
+      skipReplay();
+      trails.replaceChildren();
+      seen = flicks;
+      if (!inStep) watched = false;
+      if (inStep && frames.length > 1) {
+        const plan = readFlick(view());
+        story = storyOf(plan);
+        if (busy || document.hidden || reduced()) {
+          snap(plan);
+          finish(document.hidden ? 0 : END_DELAY_MS);
+        } else startReplay(plan);
+      }
+    }
+    if (!replay) finish(0);
+    render();
+    if (first && flicks === 0 && !message.result && ui && !document.hidden) intro();
+  }
 
   return {
-    update(next) {
-      message = next;
-      const view = message.view;
-      if (view?.pens) {
-        // A flick is replayed once. Joining a game midway shows the pens where they are.
-        if (seenFlicks !== null && view.flicks !== seenFlicks) startReplay(view.frames);
-        seenFlicks = view.flicks;
-      }
-      refresh();
-    },
+    update,
     destroy() {
       stopReplay();
+      clearTimeout(endTimer);
+      listening.abort();
       observer.disconnect();
+      quiet();
       root.remove();
     },
   };

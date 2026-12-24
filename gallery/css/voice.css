@@ -1,0 +1,416 @@
+/* The common voice room: its card, its controls and the bar that stays on screen. Part of the whole site. */
+:root {
+  --lounge-h: 0px;
+  --nav-h: 0px;
+  --main-top: 28px;
+}
+@media (max-width: 639px) {
+  :root {
+    /* The bottom navigation. */
+    --nav-h: calc(69px + env(safe-area-inset-bottom));
+    --main-top: 20px;
+  }
+}
+
+/* ---- faces ---- */
+.voice-faces {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+.voice-face {
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+}
+.voice-face .avatar {
+  border-radius: 50%;
+}
+.voice-face.is-speaking {
+  outline: 3px solid var(--positive);
+  outline-offset: 1px;
+}
+.voice-more {
+  font-size: var(--fs-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- the mic button: each state has its own icon and edge, not only its own colour ---- */
+.voice-mic {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 2px solid var(--control);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--text);
+  cursor: pointer;
+}
+.voice-mic svg {
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+.voice-mic[data-state="off"] {
+  border-style: dashed;
+  background: var(--surface);
+}
+.voice-mic[data-state="live"] {
+  border: 4px double var(--on-accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.voice-mic[data-state="asking"] {
+  border: 3px dotted var(--accent);
+}
+.voice-mic[data-state="blocked"] {
+  border: 3px solid var(--negative);
+  border-radius: 14px;
+  background: var(--pill-negative-bg);
+  color: var(--pill-negative-ink);
+}
+.voice-mic.is-speaking {
+  outline: 3px solid var(--positive);
+  outline-offset: 2px;
+}
+.voice-mic.is-hold {
+  border-width: 5px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* ---- the card ---- */
+.lounge-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+.voice-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.voice-card-head h2,
+.voice-head h2 {
+  margin: 0;
+  font: 600 var(--fs-section)/1.3 var(--font-ui);
+}
+.lounge-card > .btn {
+  min-width: 88px;
+  min-height: var(--hit);
+}
+.voice-card-who {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 40px;
+}
+.voice-card-faces {
+  flex: none;
+}
+.voice-card-faces:empty {
+  display: none;
+}
+.voice-card-faces .voice-face + .voice-face {
+  margin-left: -12px;
+}
+.voice-names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-card-rule,
+.lounge-card > .voice-note {
+  grid-column: 1 / -1;
+}
+.lounge-card > .voice-note:empty {
+  display: none;
+}
+.lounge-card > .voice-note,
+.voice-controls > .voice-note,
+.lounge-dock > .voice-note {
+  color: var(--negative);
+}
+
+/* ---- the full controls ---- */
+.voice-dialog {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  max-width: 100%;
+  max-height: 85dvh;
+  margin: auto auto 0;
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--control);
+  border-radius: 16px 16px 0 0;
+}
+.voice-dialog::backdrop {
+  background: var(--scrim);
+}
+@media (min-width: 640px) {
+  .voice-dialog {
+    margin: auto;
+    border-radius: 16px;
+  }
+}
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.voice-head .btn {
+  min-height: var(--hit);
+  margin-left: auto;
+}
+.voice-controls {
+  display: grid;
+  gap: 8px;
+}
+.voice-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px;
+}
+.voice-main .voice-mic {
+  width: 72px;
+  height: 72px;
+}
+.voice-main .btn {
+  min-height: var(--hit);
+  margin-left: auto;
+}
+.voice-state {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.voice-word {
+  font-weight: 600;
+}
+.voice-signal {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.voice-signal i {
+  width: 4px;
+  height: 5px;
+  border: 1px solid var(--text);
+}
+.voice-signal i:nth-child(2) {
+  height: 9px;
+}
+.voice-signal i:nth-child(3) {
+  height: 14px;
+}
+/* Filled bars count the strength: three good, one weak, none lost. */
+.voice-signal[data-quality="good"] i,
+.voice-signal[data-quality="weak"] i:first-child {
+  background: var(--text);
+}
+.voice-signal[data-quality="lost"] i {
+  border-style: dotted;
+  border-color: var(--negative);
+}
+.voice-hold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--hit);
+}
+.voice-hold input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+.voice-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.voice-person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--hit);
+  padding: 6px 4px;
+  border-top: 1px solid var(--rule);
+}
+.voice-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.voice-muted {
+  display: inline-flex;
+  color: var(--muted);
+}
+.voice-volume {
+  width: 110px;
+  min-height: var(--hit);
+  accent-color: var(--accent);
+}
+.voice-admin {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+}
+.voice-admin:empty {
+  display: none;
+}
+.voice-admin .btn {
+  min-height: var(--hit);
+}
+.voice-device label {
+  display: grid;
+  gap: 4px;
+}
+.voice-device select {
+  min-height: var(--hit);
+  max-width: 100%;
+}
+
+/* ---- the bar ---- */
+.lounge-dock {
+  box-sizing: border-box;
+  position: fixed;
+  right: 8px;
+  bottom: calc(var(--nav-h) + 8px);
+  z-index: 30;
+  width: min(360px, calc(100% - 16px));
+  padding: 5px 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--control);
+  border-radius: 16px;
+}
+.voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voice-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--hit);
+  padding: 0 6px;
+  overflow: hidden;
+}
+.voice-bar-faces .voice-face + .voice-face {
+  margin-left: -8px;
+}
+.voice-bar-count {
+  font-weight: 700;
+}
+.voice-leave {
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 12px;
+}
+.lounge-dock > .voice-note {
+  margin: 0 4px 4px;
+}
+
+/* A table and an open photo keep only the mic, in a corner. */
+body:has(.gm-table) .lounge-dock,
+body:has(.gp-lightbox) .lounge-dock {
+  right: auto;
+  bottom: env(safe-area-inset-bottom);
+  left: 8px;
+  width: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+body:has(.gp-lightbox) .lounge-dock {
+  z-index: 1001;
+  bottom: calc(8px + env(safe-area-inset-bottom));
+}
+body:has(.gm-table) .lounge-dock :is(.voice-open, .voice-leave, .voice-note),
+body:has(.gp-lightbox) .lounge-dock :is(.voice-open, .voice-leave, .voice-note) {
+  display: none;
+}
+body:has(.gm-table) .lounge-dock .voice-mic,
+body:has(.gp-lightbox) .lounge-dock .voice-mic {
+  width: 48px;
+  height: 48px;
+}
+
+/* ---- making room ---- */
+body.in-lounge .main:not(:has(> .gm-lobby, > .gm-table))::after {
+  display: block;
+  height: var(--lounge-h);
+  content: "";
+}
+body.in-lounge .games.lb.gm-lobby {
+  padding-bottom: calc(var(--lounge-h) + 8px);
+}
+body.in-lounge .games.lb.gm-table {
+  padding-bottom: calc(var(--lounge-h) + env(safe-area-inset-bottom));
+}
+@media (max-width: 639px) {
+  body.in-lounge .games.lb.gm-lobby {
+    padding-bottom: calc(var(--nav-h) + var(--lounge-h) + 8px);
+  }
+}
+body.in-lounge .toast {
+  bottom: calc(var(--nav-h) + var(--lounge-h) + 8px);
+}
+
+/* With the card on top, the chat fills the screen and only the messages scroll. */
+.main:has(> .chat > .lounge-card:not([hidden])) {
+  padding-bottom: calc(var(--nav-h) + 8px);
+}
+.chat:has(> .lounge-card:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--header-h, 64px) - var(--main-top) - var(--nav-h) - var(--lounge-h) - 8px);
+  min-height: 360px;
+}
+.chat:has(> .lounge-card:not([hidden])) > .live-notice:not(:has(> :not([hidden]):not(:empty))) {
+  display: none;
+}
+.chat:has(> .lounge-card:not([hidden])) .chat-room {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.chat:has(> .lounge-card:not([hidden])) .chat-log {
+  flex: 1;
+  height: auto;
+  min-height: 100px;
+}
+.chat:has(> .lounge-card:not([hidden])) .chat-reports {
+  max-height: 120px;
+  overflow-y: auto;
+}

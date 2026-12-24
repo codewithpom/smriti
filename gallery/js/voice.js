@@ -4,6 +4,7 @@ const LEVEL_MS = 150;
 const LEVEL = 0.02; // RMS of samples in [-1, 1] that counts as speech
 const HOLD_MS = 450; // keeps the mark from flickering between words
 const GESTURES = ['pointerdown', 'keydown'];
+const ICE_WAIT_MS = 5000; // no answer to voice.ice in this time: use the direct calls
 
 export function createVoice({ send, uid, onChange }) {
   let joined = false;
@@ -355,5 +356,152 @@ export function createVoice({ send, uid, onChange }) {
     get speaking() { return new Set(speaking); },
     get failed() { return new Set(failed); },
     get error() { return error; },
+  };
+}
+
+// The same interface, but on join it asks the server which kind of voice there is: through the voice
+// server (voice-sfu.js) or directly between the browsers (createVoice). Who is talking is known before that.
+export function openVoice({ send, uid, onChange, startMuted = false, load = () => import('./voice-sfu.js') }) {
+  let voice = null; // the version in use, from the first join on
+  let server = false; // `voice` goes through the voice server
+  let peers = [];
+  let joining = null;
+  let iceWait = null; // {rid, done} while voice.ice is unanswered
+  let attempt = 0; // bumped by leave and destroy
+  let hold = false; // only for direct calls; the voice server version keeps its own
+  let failure = null; // why there is no `voice` after a join
+  let destroyed = false;
+  const volumes = new Map();
+
+  const changed = () => {
+    if (!destroyed) onChange?.();
+  };
+
+  function askIce() {
+    return new Promise((resolve) => {
+      const rid = attempt;
+      const done = (answer) => {
+        clearTimeout(timer);
+        iceWait = null;
+        resolve(answer);
+      };
+      const timer = setTimeout(done, ICE_WAIT_MS, null);
+      iceWait = { rid, done };
+      send({ t: 'voice.ice', rid });
+    });
+  }
+
+  async function start() {
+    const mine = attempt;
+    voice?.destroy();
+    voice = null;
+    server = false;
+    hold = false;
+    failure = null;
+    changed();
+    const ice = await askIce();
+    if (mine !== attempt) return;
+    let create = createVoice;
+    // The common room starts muted and has no direct calls: without an answer the voice server is tried anyway.
+    if (ice?.sfu || startMuted) {
+      try {
+        create = (await load()).createVoiceSfu;
+        server = true;
+      } catch {
+        // The file could not be fetched; the direct calls need nothing more.
+        if (startMuted && mine === attempt) {
+          failure = 'off';
+          changed();
+        }
+      }
+      if (mine !== attempt || failure) return;
+    }
+    voice = create({ send, uid, onChange, ice, startMuted });
+    for (const [id, value] of volumes) voice.setVolume?.(id, value);
+    voice.handle({ t: 'voice', peers });
+    await voice.join();
+  }
+
+  function stop() {
+    attempt += 1;
+    joining = null;
+    iceWait?.done(null);
+    hold = false;
+  }
+
+  function setMuted(value) {
+    return voice?.setMuted(value) ?? Promise.resolve();
+  }
+
+  return {
+    join() {
+      if (destroyed || voice?.joined) return Promise.resolve();
+      if (!joining) {
+        const task = start().finally(() => {
+          if (joining === task) joining = null;
+        });
+        joining = task;
+      }
+      return joining;
+    },
+    leave() {
+      stop();
+      voice?.leave();
+    },
+    setMuted,
+    handle(msg) {
+      if (destroyed) return;
+      if (msg?.t === 'voice.ice' && iceWait && msg.rid === iceWait.rid) {
+        iceWait.done(msg);
+        return;
+      }
+      if (msg?.t === 'voice' && Array.isArray(msg.peers)) {
+        peers = msg.peers;
+        if (!voice) changed();
+      }
+      voice?.handle(msg);
+    },
+    reconnected() {
+      if (destroyed) return;
+      peers = [];
+      if (voice) voice.reconnected();
+      else changed();
+    },
+    destroy() {
+      if (destroyed) return;
+      stop();
+      voice?.destroy();
+      peers = [];
+      destroyed = true;
+    },
+    setHold(value) {
+      if (server) {
+        voice.setHold(value);
+        return;
+      }
+      hold = Boolean(value) && Boolean(voice?.joined);
+      if (hold) setMuted(true);
+      changed();
+    },
+    press(pressed) {
+      if (server) voice.press(pressed);
+      else if (hold) setMuted(!pressed);
+    },
+    setVolume(id, value) {
+      volumes.set(id, value);
+      voice?.setVolume?.(id, value);
+    },
+    devices: () => voice?.devices?.() ?? Promise.resolve([]),
+    setDevice: (id) => voice?.setDevice?.(id) ?? Promise.resolve(),
+    get joined() { return voice?.joined ?? false; },
+    get muted() { return voice?.muted ?? false; },
+    get peers() { return voice ? voice.peers : peers.slice(); },
+    get speaking() { return voice?.speaking ?? new Set(); },
+    get failed() { return voice?.failed ?? new Set(); },
+    get error() { return voice?.error ?? failure; },
+    get canSetVolume() { return voice?.canSetVolume ?? false; },
+    get device() { return voice?.device ?? ''; },
+    get hold() { return server ? voice.hold : hold && Boolean(voice?.joined); },
+    get quality() { return voice?.quality ?? null; },
   };
 }

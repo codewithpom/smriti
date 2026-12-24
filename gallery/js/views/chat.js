@@ -1,6 +1,7 @@
 // Common chat room. Message text is untrusted: it only ever becomes a text node.
 import { hub, personOf, playerName, confirmButton } from '../live.js';
 import { el, avatar } from '../util.js';
+import { loungeCard } from '../voice-lounge.js';
 
 const MAX_LENGTH = 500;
 const GROUP_MS = 5 * 60 * 1000;
@@ -37,6 +38,7 @@ export function mount(host) {
 
   host.append(el('div', { class: 'chat' },
     el('h1', { text: 'Chat' }),
+    loungeCard(),
     el('div', { class: 'live-notice' }, notice, retry),
     room, announce));
 

@@ -1,0 +1,401 @@
+/* The board keeps the same bright colours in both themes. */
+.bg-root {
+  --lx-q0: #ee2f55;
+  --lx-q1: #1e7bf2;
+  --lx-q2: #14a85c;
+  --lx-q3: #f59e00;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 720px;
+  margin-inline: auto;
+  color: var(--text);
+}
+.bg-root .q0 { --seat: var(--lx-q0); }
+.bg-root .q1 { --seat: var(--lx-q1); }
+.bg-root .q2 { --seat: var(--lx-q2); }
+.bg-root .q3 { --seat: var(--lx-q3); }
+.bg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-root *,
+  .bg-root *::before,
+  .bg-root *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ---- ludo ----
+   One screen: players at the board's corners, the die at the bottom in thumb reach, your choice of token under it.
+   The board takes what is left of .gm-play (the size container "play"), so it never scrolls. */
+.lx.bg-root {
+  --die: clamp(56px, 11cqh, 80px);
+  --seat-row: clamp(44px, 8cqh, 56px);
+  --foot: clamp(46px, 8.5cqh, 60px);
+  --board: min(100cqw - 12px, 100cqh - var(--die) - var(--seat-row) - var(--foot) - 30px, 620px);
+  box-sizing: border-box;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+  max-width: 640px;
+  height: 100cqh;
+  padding: 4px 6px;
+  overflow: hidden;
+  border-radius: 24px;
+  background: radial-gradient(ellipse at 50% 50%, color-mix(in srgb, var(--turn, transparent) 24%, transparent), transparent 78%);
+  box-shadow: inset 0 0 26px color-mix(in srgb, var(--turn, transparent) 45%, transparent);
+  -webkit-tap-highlight-color: transparent;
+}
+.lx-game {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+}
+.lx-game[hidden] { display: none; }
+
+/* ---- players ---- */
+.lx .lx-seats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: max(var(--board), min(100%, 340px));
+  margin: 0;
+  padding: 0;
+}
+.lx-seat {
+  position: relative;
+  display: flex;
+  grid-row: 1;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--seat-row);
+  padding: 2px 8px 2px 3px;
+  border: 2px solid color-mix(in srgb, var(--seat) 55%, transparent);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  line-height: 1.2;
+}
+.lx-seat.at-left { grid-column: 1; }
+.lx-seat.at-right {
+  flex-direction: row-reverse;
+  grid-column: 2;
+  padding: 2px 3px 2px 8px;
+  text-align: right;
+}
+.lx-seat.is-turn {
+  border: 4px solid var(--seat);
+  background: color-mix(in srgb, var(--seat) 26%, var(--surface));
+  box-shadow: 0 0 14px 1px var(--seat);
+}
+/* The word says whose turn it is without relying on colour. */
+.lx-seat.is-turn::after {
+  content: "TURN";
+  position: absolute;
+  top: -7px;
+  right: 14px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.5;
+}
+.lx-seat.at-right.is-turn::after {
+  right: auto;
+  left: 14px;
+}
+.lx-seat.is-out { opacity: 0.5; }
+.lx-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.lx-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lx-pips {
+  color: color-mix(in srgb, var(--seat) 75%, var(--text));
+  font-size: 14px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+/* ---- board ---- */
+.lx-frame {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--board);
+  height: var(--board);
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--turn, #7c4dff);
+  box-shadow: 0 5px 0 rgb(0 0 0 / 0.22), 0 0 22px -2px var(--turn, transparent);
+  transition: background-color 0.3s, box-shadow 0.3s;
+}
+.lx-board {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+}
+.lx-paper { fill: #fff6df; }
+.lx-yard { fill: var(--seat); stroke: rgb(0 0 0 / 0.25); stroke-width: 0.1; }
+.lx-pad { fill: #fffdf6; }
+.lx-badge { fill: var(--seat); opacity: 0.55; }
+.lx-nest { fill: var(--seat); opacity: 0.22; }
+.lx-home.is-turn .lx-yard {
+  stroke: #1d1233;
+  stroke-width: 0.22;
+  stroke-dasharray: 0.6 0.35;
+  animation: lx-march 0.8s linear infinite;
+}
+@keyframes lx-march { to { stroke-dashoffset: -0.95; } }
+.lx .unused { opacity: 0.3; }
+.lx-cell { fill: #fff; stroke: #d8c7a0; stroke-width: 0.05; }
+.lx-start,
+.lx-lane,
+.lx-goal { fill: var(--seat); }
+.lx-lane-mark { fill: #fff; opacity: 0.75; }
+.lx-goal { stroke: #fff; stroke-width: 0.08; }
+.lx-safe { fill: #ffc400; stroke: #6b4300; stroke-width: 0.05; }
+.lx-crown { fill: #ffe14d; stroke: #a86b00; stroke-width: 0.06; }
+
+/* ---- tokens ---- */
+.lx-shadow { fill: rgb(0 0 0 / 0.28); }
+.lx-edge { fill: #fff; stroke: #1d1233; stroke-width: 0.07; }
+.lx-token { fill: var(--seat); }
+.lx-shine { fill: rgb(255 255 255 / 0.6); }
+.lx-num {
+  fill: #fff;
+  stroke: #1d1233;
+  stroke-width: 0.09;
+  paint-order: stroke;
+  font-size: 0.56px;
+  font-weight: 900;
+  text-anchor: middle;
+}
+.lx-piece { outline: none; pointer-events: none; }
+.lx-piece.legal .lx-body { animation: lx-bounce 0.45s ease-in-out infinite alternate; }
+.lx-piece.legal .lx-edge { fill: #ffe14d; stroke-width: 0.11; }
+.lx-piece:focus-visible .lx-edge { stroke: #000; stroke-width: 0.24; }
+@keyframes lx-bounce { to { transform: translateY(-0.34px); } }
+.lx-ghost { pointer-events: none; }
+.lx-way {
+  fill: none;
+  stroke: #1d1233;
+  stroke-width: 0.12;
+  stroke-dasharray: 0.12 0.28;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+.lx-ghost-ring {
+  fill: rgb(255 255 255 / 0.55);
+  stroke: #1d1233;
+  stroke-width: 0.11;
+  stroke-dasharray: 0.22 0.14;
+}
+.lx-ghost-num { fill: #1d1233; font-size: 0.56px; font-weight: 900; text-anchor: middle; }
+.lx-ghost.hot .lx-way { stroke-width: 0.26; opacity: 1; }
+.lx-ghost.hot .lx-ghost-ring { fill: #ffe14d; stroke-dasharray: none; }
+
+/* ---- die ---- */
+.lx-dock {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: max(var(--board), min(100%, 340px));
+  min-height: var(--die);
+}
+.lx .lx-dock .lx-seats {
+  position: absolute;
+  top: calc((var(--die) - var(--seat-row)) / 2);
+  left: 0;
+  grid-template-columns: minmax(0, 1fr) var(--die) minmax(0, 1fr);
+  width: 100%;
+}
+.lx .lx-low .at-right { grid-column: 3; }
+.lx-die {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: var(--die);
+  height: var(--die);
+  padding: 0;
+  border: 4px solid transparent;
+  border-radius: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+.lx-die:disabled { cursor: default; }
+.lx-die.ready {
+  border-color: var(--text);
+  background: color-mix(in srgb, var(--turn) 35%, var(--surface));
+  box-shadow: 0 0 18px 2px var(--turn);
+  animation: lx-wiggle 1.1s ease-in-out infinite;
+}
+.lx.is-rolling .lx-die.ready {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.lx-die:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.lx-die-stage {
+  --side: calc(var(--die) * 0.68);
+  position: relative;
+  width: var(--side);
+  height: var(--side);
+  perspective: 300px;
+  pointer-events: none;
+}
+.lx-cube {
+  position: relative;
+  display: block;
+  width: var(--side);
+  height: var(--side);
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+.lx-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  box-sizing: border-box;
+  padding: 11%;
+  border: 2px solid #8d7648;
+  border-radius: 22%;
+  background: radial-gradient(circle at 30% 25%, #fff, #f3ead2);
+  backface-visibility: hidden;
+}
+.lx-face i {
+  place-self: center;
+  width: 72%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.lx-face i.on { background: #23202e; }
+.lx-face-1 { transform: translateZ(calc(var(--side) / 2)); }
+.lx-face-1 i.on { width: 100%; background: #c4143a; }
+.lx-face-2 { transform: rotateX(90deg) translateZ(calc(var(--side) / 2)); }
+.lx-face-3 { transform: rotateY(90deg) translateZ(calc(var(--side) / 2)); }
+.lx-face-4 { transform: rotateY(-90deg) translateZ(calc(var(--side) / 2)); }
+.lx-face-5 { transform: rotateX(-90deg) translateZ(calc(var(--side) / 2)); }
+.lx-face-6 { transform: rotateY(180deg) translateZ(calc(var(--side) / 2)); }
+@keyframes lx-wiggle {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(6deg) scale(1.05); }
+}
+
+/* ---- prompt and choice ---- */
+.lx-foot {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--foot);
+}
+.lx-prompt {
+  display: -webkit-box;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.lx-chooser {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+.lx-chooser:empty { display: none; }
+.lx-foot:has(.lx-pick) .lx-prompt { display: none; }
+.lx.is-rolling .lx-chooser,
+.lx.is-rolling .lx-ghost,
+.lx.is-rolling .lx-prompt { visibility: hidden; }
+.lx.is-rolling .lx-piece.legal .lx-body { animation: none; }
+.lx-pick {
+  display: flex;
+  flex: 0 1 84px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--hit);
+  height: var(--foot);
+  padding: 0 2px;
+  border: 3px solid var(--seat);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--seat) 18%, var(--surface));
+  box-shadow: 0 3px 0 var(--seat);
+  color: var(--text);
+  font-family: var(--font-ui);
+  line-height: 1.15;
+  cursor: pointer;
+}
+.lx-pick b { font-size: 19px; font-weight: 900; }
+.lx-pick small { font-size: 11px; font-weight: 800; white-space: nowrap; }
+.lx-pick:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+
+/* ---- the end: the podium is sized from the height that is left above the result panel ---- */
+.lx-end {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  width: 100%;
+  height: 100%;
+}
+.lx-end[hidden] { display: none; }
+.games .lx-end .fx-podium { gap: min(8px, 1.4cqh); }
+.games .lx-end .fx-podium-title { font-size: clamp(15px, 4.5cqh, 20px); }
+.games .lx-end .fx-step .fx-avatar {
+  width: clamp(28px, 9cqh, 44px) !important;
+  height: clamp(28px, 9cqh, 44px) !important;
+}
+.games .lx-end .fx-step.spot-1 .fx-avatar {
+  width: clamp(34px, 12cqh, 58px) !important;
+  height: clamp(34px, 12cqh, 58px) !important;
+}
+.games .lx-end .fx-block { height: min(30px, 4.5cqh); font-size: clamp(12px, 3.6cqh, 21px); }
+.games .lx-end .spot-1 .fx-block { height: min(52px, 9cqh); }
+.games .lx-end .spot-2 .fx-block { height: min(40px, 6.5cqh); }
+.games .lx-end .fx-award { padding: min(6px, 1cqh) 4px; }
+.games .lx-end .fx-rest { grid-template-columns: minmax(0, 1fr); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-cube { transition: none !important; }
+}
+
+/* Very short: the places matter more than the prizes. */
+@container play (max-height: 310px) {
+  .games .lx-end .fx-awards { display: none; }
+}

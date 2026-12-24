@@ -7,7 +7,7 @@
   --lb-grape: var(--g-grape, #8b5cf6);
   --lb-card: var(--g-card, var(--surface));
   --lb-ink: #16132b; /* text on the bright fills, the same in both themes */
-  max-width: 960px;
+  max-width: 720px;
 }
 .lb [hidden] {
   display: none !important;
@@ -125,65 +125,212 @@
 .lb-uno { --lb-a: #ff9ac1; --lb-b: #ff7a6b; }
 .lb-penfight { --lb-a: #7fdbff; --lb-b: #5aa9ff; }
 
-/* game picker */
-.lb-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
-  gap: 16px;
+/* The lobby and a table are one screen each: the page never scrolls, only long lists do. */
+.main:has(> .gm-lobby),
+.main:has(> .gm-table) {
+  padding: 0;
 }
-.lb-game {
+body:has(.gm-lobby, .gm-table) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.shell:has(.gm-lobby) {
   display: flex;
   flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+}
+.shell:has(.gm-lobby) > .main {
+  flex: 1;
+  min-height: 0;
+}
+.games.lb.gm-lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  margin-inline: auto;
+  padding: 8px 12px;
+}
+@media (max-width: 639px) {
+  /* The bottom navigation floats over the page. */
+  .games.lb.gm-lobby {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
+.lb-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lb-tabs {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border: 2px solid var(--control);
+  border-radius: 999px;
+}
+.lb-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: 800 15px/1.2 var(--font-ui);
+}
+.lb-tab[aria-selected="true"] {
+  background: var(--lb-sun);
+  color: var(--lb-ink);
+}
+.lb-badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #c4242a;
+  color: #fff;
+  font: 800 11px/18px var(--font-ui);
+}
+.lb-badge:empty {
+  display: none;
+}
+.gm-lobby > .live-notice {
+  margin: 0;
+}
+.gm-lobby > .live-notice:not(:has(> :not([hidden]):not(:empty))) {
+  display: none;
+}
+.lb-panels,
+.lb-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lb-panel {
+  gap: 8px;
+}
+/* A very short screen (a phone on its side) scrolls the options instead of cutting off Play. */
+.lb-panel-play {
+  overflow-y: auto;
+}
+
+/* per game colour, used by cards everywhere */
+.lb-handcricket { --lb-a: #9be15d; --lb-b: #2ee6c5; }
+.lb-chess { --lb-a: #c4a7ff; --lb-b: #8ec5ff; }
+.lb-ludo { --lb-a: #ffd23f; --lb-b: #ff9a3c; }
+.lb-uno { --lb-a: #ff9ac1; --lb-b: #ff7a6b; }
+.lb-penfight { --lb-a: #7fdbff; --lb-b: #5aa9ff; }
+
+/* game picker: a swipeable row, the middle card is the chosen one */
+.lb-deck {
+  --lb-card-width: min(68%, 260px);
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-height: 96px;
+  padding: 4px calc(50% - var(--lb-card-width) / 2) 8px;
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+/* Percent padding and card width must measure the same box, so the padding sits inside this width. */
+.lb-game {
+  display: flex;
+  flex: 0 0 var(--lb-card-width);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 8px;
   overflow: hidden;
+  container-type: size;
+  scroll-snap-align: center;
   border: 3px solid var(--lb-ink);
   border-radius: 22px;
   background: linear-gradient(145deg, var(--lb-a), var(--lb-b));
   color: var(--lb-ink);
-  box-shadow: 0 6px 0 var(--lb-ink);
-}
-.lb-play {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 16px;
-  border: 0;
-  background: none;
-  color: inherit;
+  box-shadow: 0 4px 0 var(--lb-ink);
   font-family: var(--font-ui);
-  cursor: pointer;
+  transition: opacity 0.2s, transform 0.2s;
 }
-.lb-play .gm-art {
-  width: 120px;
-  height: 120px;
-  transition: transform 0.25s cubic-bezier(0.3, 1.8, 0.5, 1);
+.lb-game[aria-checked="false"] {
+  opacity: 0.55;
+  transform: scale(0.94);
 }
-.lb-play:hover:not(:disabled) .gm-art,
-.lb-play:focus-visible .gm-art {
-  transform: scale(1.15) rotate(-8deg);
+.lb-game .gm-art {
+  flex: none;
+  width: min(62cqw, 100cqh - 56px);
+  height: min(62cqw, 100cqh - 56px);
 }
 .lb-game-name {
   font-size: 22px;
   font-weight: 900;
+  line-height: 1.2;
 }
-.lb-go {
-  padding: 8px 22px;
-  border-radius: 999px;
-  background: var(--lb-ink);
-  color: #fff;
-  font-weight: 800;
+.lb-game-line {
+  font-size: 13px;
+  font-weight: 700;
 }
-.lb-options {
+@container (max-height: 150px) {
+  .lb-game-line {
+    display: none;
+  }
+}
+.lb-dots {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: auto;
-  padding: 0 14px 14px;
+  justify-content: center;
+  gap: 6px;
+}
+.lb-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--control);
+}
+.lb-dots i.is-on {
+  width: 20px;
+  border-radius: 999px;
+  background: var(--text);
+}
+
+.lb-options {
+  min-height: 118px;
+}
+.lb-option-set {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.lb-caption {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.lb-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.lb-option-set > .lb-toggles {
+  width: 100%;
+  max-width: 420px;
 }
 .lb-toggles {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 4px;
+}
+.lb-option-set > .lb-toggles > .lb-toggle {
+  flex: 1;
 }
 .lb-toggle {
   min-width: 44px;
@@ -194,7 +341,78 @@
 }
 .lb .lb-toggle[aria-pressed="true"] {
   background: var(--lb-ink);
+  border-color: var(--lb-sun);
   color: #fff;
+}
+.lb-preset {
+  flex-direction: column;
+  gap: 0;
+  min-height: 52px;
+  padding: 2px;
+  font-size: 13px;
+}
+.lb-preset span {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lb-custom {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.lb-custom h3 {
+  margin: 0;
+}
+.lb-custom .lb-toggles {
+  display: grid;
+  grid-template-columns: repeat(5, 48px);
+}
+.lb-error {
+  text-align: center;
+}
+.games .lb-error[role="alert"] {
+  min-height: 0;
+}
+.lb-error:empty {
+  display: none;
+}
+.lb-playbar {
+  display: flex;
+  gap: 8px;
+}
+.lb-playbar .lb-flag {
+  flex: none;
+  min-height: 56px;
+  border-radius: 999px;
+  padding: 0 14px;
+}
+.lb-playbar .lb-go {
+  flex: 1;
+}
+
+/* live and ranks */
+.lb-scrollbox {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 4px;
+}
+.lb-group + .lb-group {
+  margin-top: 16px;
+}
+.lb-group > h2 {
+  margin-bottom: 8px;
+}
+.lb-wallet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lb-coins {
+  font-size: 18px;
 }
 .lb-switch {
   display: inline-flex;
@@ -329,6 +547,16 @@
   gap: 8px;
   margin-bottom: 14px;
 }
+.lb-panel .lb-chips {
+  flex: none;
+  flex-wrap: nowrap;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.lb-panel .lb-chip {
+  flex: none;
+}
 .lb-chip {
   padding: 0 14px;
   border-radius: 999px;
@@ -419,26 +647,116 @@
 .lb-on-ludo { --lb-a: #ffd23f; }
 .lb-on-uno { --lb-a: #ff9ac1; }
 .lb-on-penfight { --lb-a: #7fdbff; }
-.lb-stage {
+
+/* At a table the site header, the bottom navigation and the demo note are out of the way. */
+body:has(.gm-table) > p[role="note"],
+.shell:has(.gm-table) > .side,
+body:has(.gm-table) > .topbar {
+  display: none;
+}
+.games.lb.gm-table {
+  position: fixed;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh;
+  margin-inline: auto;
+  padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
+}
+.gm-table > .lb-head {
+  grid-row: 1;
+  gap: 4px;
+  margin: 0;
+  padding-block: 6px;
+}
+.gm-table > .lb-head h1 {
+  overflow: hidden;
+  font-size: clamp(14px, 4.1vw, 17px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gm-table .lb-head-art svg {
+  width: 32px;
+  height: 32px;
+}
+@media (max-width: 559px) {
+  .gm-table .lb-head-art {
+    display: none;
+  }
+}
+.gm-tools {
+  display: flex;
+  gap: 4px;
+}
+.gm-tools .lb-icon {
   position: relative;
-  min-width: 0;
+}
+.gm-tools .voice-mic {
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+.gm-tools .voice-mic svg {
+  width: 22px;
+  height: 22px;
+}
+/* Ink on white like its neighbours, in both themes. Off has a dashed edge, muted a struck-out mic. */
+.gm-tools .voice-mic:is([data-state="off"], [data-state="muted"], [data-state="asking"]) {
+  border-color: var(--lb-ink);
+  background: #fff;
+  color: var(--lb-ink);
+}
+.gm-tools .lb-tool-label {
+  display: none;
+}
+.gm-tools .lb-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+}
+.gm-rows {
+  display: grid;
+  gap: 8px;
+}
+.gm-rows:empty {
+  display: none;
+}
+.gm-rows .voice-mic {
+  border-radius: 14px;
+}
+.gm-rows .lb-icon {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0 14px;
+  font-size: 15px;
+}
+.gm-more {
+  display: grid;
+  gap: 12px;
+}
+
+.gm-table > .lb-bar {
+  grid-row: 2;
 }
 .lb-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 64px;
-  padding: 6px 8px 6px 18px;
-  border: 3px solid var(--lb-ink);
+  gap: 8px;
+  min-height: 44px;
+  padding: 2px 4px 2px 14px;
+  border: 2px solid var(--lb-ink);
   border-radius: 999px;
   background: var(--lb-a, #ffd23f);
   color: var(--lb-ink);
 }
 .lb-turn {
-  font-size: 18px;
+  overflow: hidden;
+  font-size: 16px;
   font-weight: 900;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .is-my-turn .lb-bar {
   animation: lb-glow 1.2s infinite;
@@ -447,8 +765,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: 36px;
+  height: 36px;
 }
 .lb-ring > * {
   grid-area: 1 / 1;
@@ -478,24 +796,83 @@
 .lb-ring.is-low {
   animation: lb-pulse 1s infinite;
 }
-.lb-seats {
-  display: flex;
-  flex-wrap: wrap;
+.lb-ring.is-last {
+  animation: lb-last 0.5s infinite;
+}
+/* The rotated ring is its own layer; the seconds have to sit above it. */
+.lb-ring b {
+  position: relative;
+  z-index: 1;
+  color: var(--lb-ink);
+  font-size: 12px;
+}
+
+.lb-stage {
+  position: relative;
+  grid-row: 3;
+  min-width: 0;
+  min-height: 0;
+  margin-top: 6px;
+  overflow: hidden;
+}
+/* The board's box. A board sizes itself with cqw, cqh and cqmin to fit inside it. */
+.games .gm-play {
+  container: play / size;
+  height: 100%;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.gm-notes {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  text-align: center;
+}
+.gm-notes .live-notice {
   justify-content: center;
-  gap: 10px;
-  margin: 16px 0 6px;
+  margin: 0;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--lb-card);
+}
+.gm-notes .live-notice:not(:has(> :not([hidden]):not(:empty))) {
+  display: none;
+}
+.gm-notes [role="alert"] {
+  padding: 4px 12px;
+  border-radius: 14px;
+  background: var(--lb-card);
+  font-weight: 700;
+}
+.games .gm-notes [role="alert"] {
+  min-height: 0;
+}
+.gm-notes [role="alert"]:empty {
+  display: none;
+}
+
+/* waiting room */
+.lb-seats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: center;
+  gap: 8px;
+  height: 100%;
+  overflow-y: auto;
 }
 .lb-seats.is-teams {
-  display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: start;
+  align-items: center;
+  gap: 6px;
 }
 .lb-team {
   display: grid;
-  justify-items: center;
   align-content: start;
-  gap: 8px;
-  padding: 12px 6px;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 4px;
   border: 3px solid var(--lb-pink);
   border-radius: 20px;
   background: var(--lb-card);
@@ -503,165 +880,210 @@
 .lb-team.team-1 {
   border-color: var(--lb-sky);
 }
+.lb-team > .lb-seat {
+  width: 100%;
+}
 .lb-vs-badge {
-  align-self: center;
-  font: 900 italic 24px var(--font-ui);
+  font: 900 italic 18px var(--font-ui);
   color: var(--lb-grape);
 }
 .lb-seat {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  width: 104px;
-  padding: 10px 4px;
-  border: 3px solid transparent;
-  border-radius: 18px;
-  text-align: center;
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 6px;
+  border: 2px solid var(--border);
+  border-radius: 14px;
   animation: lb-in 0.3s both;
 }
-.lb-seat.is-turn {
-  border-color: var(--lb-sun);
-  animation: lb-glow 1.2s infinite;
+.lb-seat-text,
+.lb-seat > .lb-small {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
 }
-.lb-seat.is-winner {
+.lb-seat-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lb-seat.is-me {
   border-color: var(--lb-sun);
-  background: rgb(255 210 63 / 0.25);
 }
 .lb-seat.is-away > :first-child {
   filter: grayscale(1);
   opacity: 0.6;
 }
+.lb-seat .lb-chair {
+  width: 36px;
+  height: 36px;
+}
+
+/* thumb row: the table's buttons, and the result when the game is over */
+.gm-thumb {
+  grid-row: 4;
+  min-width: 0;
+}
+.gm-thumb .lb-center {
+  margin: 8px 0;
+}
+.gm-thumb .lb-center:empty {
+  display: none;
+}
 .lb-result {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  gap: 16px;
-  margin-bottom: 14px;
-  padding: 18px;
-  text-align: center;
+  gap: 4px 12px;
+  margin-block: 4px 8px;
+  padding: 4px 12px;
   border: 3px solid var(--lb-ink);
   border-radius: 22px;
   background: linear-gradient(135deg, #ffd23f, #ff9ac1);
   color: var(--lb-ink);
+  box-shadow: 0 4px 0 var(--lb-ink);
   animation: lb-pop 0.5s cubic-bezier(0.3, 1.8, 0.5, 1) both;
 }
-.lb-result h2 {
-  font-size: 26px;
+.lb-result .fx-sticker {
+  width: 52px;
 }
+.lb-result-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lb-result h2 {
+  font-size: 20px;
+}
+.lb-voters {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lb-result .lb-actions {
+  grid-column: 1 / -1;
+  margin: 2px 0 4px;
+}
+.lb-result .lb-actions {
+  gap: 8px;
+}
+/* Rematch, Share and Lobby share one row from 360px up. */
+.lb-result .lb-btn {
+  padding: 0 12px;
+}
+.lb-result .lb-btn.is-big {
+  min-height: 48px;
+  padding: 0 16px;
+}
+.lb-share-note {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+.lb-share-note:empty {
+  display: none;
+}
+.gm-thumb .lb-back-room {
+  margin: 6px 0;
+}
+.lb-panel-live .lounge-card {
+  flex: none;
+  margin: 0;
+}
+
+/* sheets */
+html:has(.gm-sheet[open]) {
+  overflow: hidden;
+}
+.games.lb.gm-sheet {
+  inset: auto 0 0;
+  width: 100%;
+  max-width: 560px;
+  height: auto;
+  max-height: 80dvh;
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--control);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--lb-card);
+  color: var(--text);
+}
+.gm-sheet[open] {
+  animation: gm-sheet-up 0.22s ease-out;
+}
+.gm-sheet::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.gm-sheet-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(80dvh - 4px);
+}
+.gm-sheet-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.gm-sheet-handle {
+  flex-basis: 100%;
+  height: 5px;
+  background: linear-gradient(var(--control), var(--control)) center / 44px 100% no-repeat;
+  border-radius: 999px;
+}
+.gm-sheet-head h2 {
+  margin: 0;
+}
+.gm-sheet-body {
+  min-height: 0;
+  padding: 4px 16px calc(16px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@keyframes gm-sheet-up {
+  from { transform: translateY(100%); }
+}
+
 .lb-reactions {
-  position: sticky;
-  bottom: 8px;
-  z-index: 5;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 14px;
-  padding: 8px;
-  border: 2px solid var(--control);
-  border-radius: 18px;
-  background: var(--lb-card);
-}
-@media (min-width: 640px) {
-  .lb-reactions {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-  }
+  gap: 8px;
+  padding-bottom: 4px;
 }
 .lb-react {
   flex-direction: column;
   gap: 0;
-  padding: 2px;
+  min-height: 60px;
+  padding: 4px 2px;
   border-radius: 12px;
   background: #fff;
   color: var(--lb-ink);
-  font-size: 11px;
+  font-size: 12px;
 }
 .lb-react-face {
-  font-size: 20px;
+  font-size: 24px;
 }
 .lb-reactions.is-cooling .lb-react {
   opacity: 0.45;
 }
+.lb-invite {
+  display: grid;
+  gap: 8px;
+}
 .lb-invite .input {
   width: 100%;
-}
-.lb-react-toggle {
-  display: none;
-}
-/* Phones: reactions open from a button, and a running match gets the whole screen. */
-@media (max-width: 639px) {
-  .lb-react-toggle {
-    display: inline-flex;
-  }
-  .gm-table {
-    position: relative;
-  }
-  .lb-reactions {
-    display: none;
-    position: absolute;
-    inset: 52px 0 auto;
-    margin: 0;
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
-  }
-  .lb-reactions.is-open {
-    display: grid;
-  }
-  body:has(.gm-table.is-playing) .side {
-    display: none;
-  }
-  .main:has(.gm-table.is-playing) {
-    padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
-  }
-  .is-playing .lb-head {
-    gap: 6px;
-    margin-bottom: 8px;
-  }
-  .is-playing .lb-head h1 {
-    overflow: hidden;
-    font-size: 17px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .is-playing .lb-head-art {
-    display: none;
-  }
-  .is-playing .lb-stage {
-    display: flex;
-    flex-direction: column;
-  }
-  .is-playing .lb-bar {
-    min-height: 48px;
-    padding: 2px 4px 2px 16px;
-  }
-  .is-playing .lb-turn {
-    overflow: hidden;
-    font-size: 16px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .is-playing .lb-ring {
-    width: 40px;
-    height: 40px;
-  }
-  .gm-table.is-playing .lb-ring b {
-    font-size: 12px;
-  }
-  .is-playing .live-notice:not(:has(> :not([hidden]):not(:empty))) {
-    display: none;
-  }
-  .is-playing > p:empty {
-    display: none;
-  }
-  .is-playing .gm-play {
-    margin-top: 8px;
-  }
-  /* Resign and the watcher count go under the board. */
-  .is-playing :is(.lb-stage > .lb-small, .lb-stage > .lb-actions) {
-    order: 1;
-    margin-top: 12px;
-    text-align: center;
-  }
+  min-height: 44px;
 }
 
 /* history */
@@ -814,11 +1236,15 @@
 @keyframes lb-pulse {
   50% { transform: scale(1.08); }
 }
+@keyframes lb-last {
+  50% { transform: scale(1.22); }
+}
 @keyframes lb-glow {
   0%, 100% { box-shadow: 0 0 0 0 rgb(255 196 0 / 0.9); }
   60% { box-shadow: 0 0 0 10px rgb(255 196 0 / 0); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .gm-sheet[open],
   .lb *,
   .lb *::after {
     animation: none !important;
@@ -836,38 +1262,15 @@
 .lb-table-card {
   box-shadow: 0 4px 0 var(--control);
 }
-.lb-hero,
-.lb-result {
+.lb-hero {
   box-shadow: 0 6px 0 var(--lb-ink);
 }
 
-.games.lb { margin-inline: auto; }
-/* The rotated ring is its own layer; the seconds have to sit above it. */
-.lb-ring b { position: relative; z-index: 1; color: var(--lb-ink); font-size: 14px; }
+.games.lb:not(.gm-sheet) {
+  margin-inline: auto;
+}
 
-/* Voice bar and online dot */
-.lb-voice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.lb-voice[hidden] {
-  display: none;
-}
-.lb-voice-peer {
-  padding: 4px 10px;
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--g-card);
-}
-.lb-voice-peer.is-speaking {
-  border-color: var(--g-lime);
-}
-.lb .lb-icon.is-on {
-  outline: 3px solid var(--g-lime);
-}
+/* online dot */
 .lb-dot-host {
   position: relative;
   display: inline-flex;

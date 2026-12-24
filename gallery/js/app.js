@@ -13,6 +13,8 @@ import * as review from './views/review.js';
 import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
 import { hub, playerName } from './live.js';
+import { lounge, mountLoungeBar } from './voice-lounge.js';
+import { enterFullscreen } from './games/shell.js';
 
 const SITE = 'RKMV Gallery';
 const views = { discover, gallery, people, person, friends, places, review };
@@ -203,6 +205,11 @@ function closeToast() {
   toast?.remove();
   toast = null;
 }
+// Called from the tap itself, or the browser refuses full screen.
+function joinInvite() {
+  enterFullscreen();
+  closeToast();
+}
 function showInvite({ table }) {
   const hash = `#/games/${encodeURIComponent(table.id)}`;
   if (location.hash === hash) return;
@@ -210,7 +217,7 @@ function showInvite({ table }) {
   const who = table.from ? playerName(table.from) : 'Someone';
   toast = el('div', { class: 'toast', role: 'status' },
     el('span', { text: `${who} invited you to a game.` }),
-    el('a', { class: 'btn btn-primary', href: hash, onclick: closeToast }, 'Join'),
+    el('a', { class: 'btn btn-primary', href: hash, onclick: joinInvite }, 'Join'),
     el('button', { type: 'button', class: 'btn btn-quiet', onclick: closeToast }, 'Dismiss'));
   document.body.append(toast);
 }
@@ -219,6 +226,18 @@ function initLive() {
   if (REVIEW) hub.disable();
   for (const type of ['status', 'hello', 'chat', 'chat.del', 'coins', 'tables', 'invite', 'invite.clear', 'unread']) hub.on(type, showLive);
   hub.on('invite', showInvite);
+}
+
+// Game sounds are lowered while somebody talks in the voice room. The sound code is fetched only then.
+let ducked = false;
+function initLounge() {
+  mountLoungeBar();
+  lounge.onChange(() => {
+    const talking = lounge.joined && lounge.voice.speaking.size > 0;
+    if (talking === ducked) return;
+    ducked = talking;
+    import('./games/fx.js').then((fx) => fx.duck?.(ducked)).catch(() => {});
+  });
 }
 
 function showGate(acc) {
@@ -348,6 +367,7 @@ function init() {
   applyTheme(theme);
   onChange(showCount);
   initLive();
+  initLounge();
   window.addEventListener('hashchange', route);
   if (DEMO) document.body.prepend(el('p', { class: 'muted small', role: 'note', style: { margin: '0', padding: '.5rem 1rem', textAlign: 'center', background: 'var(--surface-2, #eee)' } }, 'Demo with fabricated data. Faces are AI-generated (SFHQ, CC0) and nobody is real. Answers are not saved. ',
     el('a', { href: 'https://github.com/codewithpom/smriti', rel: 'noopener' }, 'Source code')));

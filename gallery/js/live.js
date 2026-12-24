@@ -21,7 +21,8 @@ function socketUrl(path) {
 }
 
 // One reconnecting WebSocket. Status: off, connecting, open, unavailable, private.
-function createSocket(path, onMessage, onStatus) {
+// While `stayOpen()` is true it is kept up even when the page is hidden.
+function createSocket(path, onMessage, onStatus, stayOpen = () => false) {
   let ws = null;
   let status = 'off';
   let closed = false;
@@ -32,6 +33,8 @@ function createSocket(path, onMessage, onStatus) {
   let retryTimer = null;
   let pingTimer = null;
   let hideTimer = null;
+
+  const resting = () => document.hidden && !stayOpen();
 
   function setStatus(next) {
     if (status === next) return;
@@ -46,7 +49,7 @@ function createSocket(path, onMessage, onStatus) {
 
   function startPing() {
     stopPing();
-    if (document.hidden) return;
+    if (resting()) return;
     pingTimer = setInterval(() => {
       if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
     }, PING_MS);
@@ -68,7 +71,7 @@ function createSocket(path, onMessage, onStatus) {
   }
 
   function schedule() {
-    if (closed || document.hidden) return;
+    if (closed || resting()) return;
     retryTimer = setTimeout(open, delay);
     delay = Math.min(delay * 2, BACKOFF_MAX);
   }
@@ -175,7 +178,7 @@ function createSocket(path, onMessage, onStatus) {
     visibility(hidden) {
       clearTimeout(hideTimer);
       if (closed || status === 'unavailable') return;
-      if (hidden) {
+      if (hidden && !stayOpen()) {
         stopPing();
         clearTimeout(retryTimer);
         hideTimer = setTimeout(() => {
@@ -216,10 +219,12 @@ const state = {
   invites: [],
   reports: [],
   online: [],
+  voice: { on: false, peers: [] }, // the common voice room
   status: 'off',
 };
 
 let hubSocket = null;
+let keepHub = false;
 
 function upsertInvite(invite) {
   state.invites = [...state.invites.filter((item) => item.id !== invite.id), invite];
@@ -233,6 +238,7 @@ function apply(msg) {
     state.invites = msg.invites || [];
     state.reports = msg.reports || [];
     state.online = msg.online || [];
+    state.voice = { on: !!msg.voice?.on, peers: msg.voice?.peers || [] };
     if (ls.get(READ_KEY) == null) markRead();
   } else if (msg.t === 'chat') {
     if (state.chat.some((item) => item.id === msg.msg.id)) return;
@@ -251,6 +257,8 @@ function apply(msg) {
     state.reports = msg.rows || [];
   } else if (msg.t === 'online') {
     state.online = msg.pids || [];
+  } else if (msg.t === 'voice') {
+    state.voice = { on: state.voice.on, peers: msg.peers || [] };
   }
   emit(msg.t, msg);
 }
@@ -281,19 +289,26 @@ export const hub = {
     if (disabled || hubSocket) return;
     hubSocket = createSocket('/api/live/hub', apply, (status) => {
       state.status = status;
-      // Without an open socket nobody is known to be online.
+      // Without an open socket nobody is known to be online or in the voice room.
+      if (status !== 'open') state.voice = { on: state.voice.on, peers: [] };
       if (status !== 'open' && state.online.length) {
         state.online = [];
         emit('online', { t: 'online', pids: [] });
       }
       emit('status', status);
-    });
+    }, () => keepHub);
     hubSocket.start();
   },
   retry() {
     if (disabled) return;
     if (hubSocket) hubSocket.retry();
     else hub.connect();
+  },
+  // Being in the voice room keeps the socket up while the page is hidden.
+  keepOpen(value) {
+    if (keepHub === value) return;
+    keepHub = value;
+    if (document.hidden) hubSocket?.visibility(true);
   },
   send(obj) {
     return hubSocket ? hubSocket.send(obj) : false;
@@ -307,7 +322,7 @@ export const hub = {
     if (disabled) return;
     hubSocket?.close();
     hubSocket = null;
-    Object.assign(state, { me: null, chat: [], tables: [], invites: [], reports: [], online: [], status: 'off' });
+    Object.assign(state, { me: null, chat: [], tables: [], invites: [], reports: [], online: [], voice: { on: false, peers: [] }, status: 'off' });
     emit('status', 'off');
   },
 };
