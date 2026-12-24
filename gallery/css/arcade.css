@@ -61,7 +61,7 @@
 }
 .games .fx-huge { background: rgb(29 18 51 / .74); border-radius: inherit; }
 .games .fx-huge .fx-word {
-  position: relative; z-index: 1; text-transform: uppercase; font-size: clamp(2.6rem, 19cqw, 7rem); color: #fff;
+  position: relative; z-index: 1; text-transform: uppercase; font-size: clamp(2.4rem, 16cqw, 7rem); color: #fff;
   -webkit-text-stroke: 8px #1d1233; paint-order: stroke fill; text-shadow: 0 7px 0 #1d1233;
 }
 .games .fx-flash { position: absolute; inset: 0; opacity: .4; background: radial-gradient(circle, var(--fx-tone) 0 18%, transparent 68%); }
