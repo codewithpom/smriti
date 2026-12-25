@@ -75,6 +75,7 @@ export class Table {
     const { pathname } = new URL(request.url);
     if (pathname === '/init') return this.init(body);
     if (pathname === '/invite') return this.invite(body);
+    if (pathname === '/debug') return this.debug(body);
     return reply({ ok: false, error: 'not_found' }, 404);
   }
 
@@ -121,6 +122,44 @@ export class Table {
     this.data.invited.push(pid);
     await this.save();
     return reply({ ok: true });
+  }
+
+  // Beta testing: read or edit a running UNO table. Only the key-protected Pages route calls this.
+  async debug(body) {
+    const data = this.data;
+    if (!data?.state || data.game !== 'uno') return reply({ ok: false, error: 'not_found' }, 404);
+    const state = data.state;
+    const { op, seat, index } = body ?? {};
+    if (op !== undefined) {
+      const bad = () => reply({ ok: false, error: 'bad_message' }, 400);
+      if (data.status !== 'playing') return bad();
+      const seated = Number.isInteger(seat) && seat >= 0 && seat < state.seats && !state.dropped.includes(seat);
+      const card = { c: body.card?.c, v: body.card?.v };
+      const wild = card.c === 'w';
+      const real = ['r', 'g', 'b', 'y', 'w'].includes(card.c)
+        && (wild ? ['wild', '+4'] : ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'skip', 'rev', '+2']).includes(card.v);
+      if (op === 'add' && seated && real) {
+        state.hands[seat].push(card);
+      } else if (op === 'remove' && seated && real) {
+        // The card is named too, so an edit made on an old screen removes nothing else. An empty hand would never end the round.
+        const held = state.hands[seat][index];
+        if (held?.c !== card.c || held?.v !== card.v || state.hands[seat].length < 2) return bad();
+        state.hands[seat].splice(index, 1);
+      } else if (op === 'top' && real && ['r', 'g', 'b', 'y'].includes(wild ? body.color : card.c)) {
+        state.discard.push(card);
+        state.color = wild ? body.color : card.c;
+      } else if (op === 'turn' && seated) {
+        state.current = seat;
+      } else {
+        return bad();
+      }
+      // The drawn card is remembered by its position, which an edit can move.
+      state.drawn = false;
+      state.drawnIndex = -1;
+      await this.save();
+      this.broadcast();
+    }
+    return reply({ ok: true, id: data.id, status: data.status, moves: data.moves, players: data.players, state: { ...state, deck: state.deck.length, log: undefined } });
   }
 
   seatOf(uid) {
