@@ -2,6 +2,7 @@
 import { hub, personOf, playerName, confirmButton } from '../live.js';
 import { el, avatar } from '../util.js';
 import { loungeCard } from '../voice-lounge.js';
+import { onlineList, inviteToVoice } from '../online-list.js';
 
 const MAX_LENGTH = 500;
 const GROUP_MS = 5 * 60 * 1000;
@@ -35,10 +36,12 @@ export function mount(host) {
   const form = el('form', { class: 'chat-form' }, input, el('div', { class: 'chat-form-side' }, submit, count));
   const reports = el('section', { class: 'chat-reports' });
   const room = el('div', { class: 'chat-room' }, log, error, form, reports);
+  const online = onlineList({ onInvite: inviteToVoice });
 
   host.append(el('div', { class: 'chat' },
     el('h1', { text: 'Chat' }),
     loungeCard(),
+    online,
     el('div', { class: 'live-notice' }, notice, retry),
     room, announce));
 
@@ -215,6 +218,7 @@ export function mount(host) {
     title: 'Chat',
     unmount() {
       clearInterval(timer);
+      online.destroy();
       document.removeEventListener('visibilitychange', onVisible);
       offs.forEach((off) => off());
     },

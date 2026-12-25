@@ -25,6 +25,10 @@ function rng() {
 
 const turnMs = (engine, state) => engine.turnMsFor?.(state) ?? engine.turnMs;
 
+// A waiting table closes after 2 min with no seated player connected, or 10 min with fewer than 2 seated.
+const AWAY_MS = 2 * 60_000;
+const ALONE_MS = 10 * 60_000;
+
 export class Table {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -110,6 +114,7 @@ export class Table {
     // A rematch begins at once; begin() saves.
     if (start) await this.begin();
     else await this.save();
+    await this.watchIdle();
     return reply({ ok: true });
   }
 
@@ -200,6 +205,7 @@ export class Table {
     // Someone whose connection dropped around the vote is counted, or told where the others went.
     if (data.rematchId && data.rematch.includes(this.seatOf(user.uid))) send(server, { t: 'rematch', id: data.rematchId });
     else await this.offerRematch();
+    await this.watchIdle();
     return this.upgrade(client);
   }
 
@@ -231,7 +237,7 @@ export class Table {
   }
 
   // The message for one viewer. The engine state itself never leaves the object.
-  message(user, online) {
+  message(user, online, watchers) {
     const data = this.data;
     const engine = GAMES[data.game];
     const you = this.seatOf(user.uid);
@@ -253,6 +259,7 @@ export class Table {
       deadline: data.deadline,
       result: data.result,
       spectators: [...online].filter((uid) => this.seatOf(uid) === null).length,
+      watchers,
       events: data.events,
       rematch: data.rematch ?? [],
     };
@@ -261,7 +268,11 @@ export class Table {
   broadcast(closing) {
     const sockets = this.sockets(closing);
     const online = new Set(sockets.map(({ user }) => user.uid));
-    for (const { ws, user } of sockets) send(ws, this.message(user, online));
+    const watchers = new Map();
+    for (const { user } of sockets) {
+      if (this.seatOf(user.uid) === null) watchers.set(user.uid, { pid: user.pid, label: user.label });
+    }
+    for (const { ws, user } of sockets) send(ws, this.message(user, online, [...watchers.values()]));
   }
 
   async webSocketMessage(ws, message) {
@@ -311,6 +322,7 @@ export class Table {
       this.broadcast(ws);
       // A rematch no longer waits for someone who has left.
       await this.offerRematch(ws);
+      await this.watchIdle(ws);
     }
     await leaving;
   }
@@ -336,6 +348,43 @@ export class Table {
     return this.notifyHub('/table-update', { id, status, players });
   }
 
+  // Starts or re-arms the idle clocks of a waiting table; the closing socket does not count as online.
+  // Clocks are stored so they survive hibernation; storage from before this change reads them as unset.
+  async watchIdle(closing) {
+    const data = this.data;
+    if (!data || data.status !== 'waiting') return;
+    const now = Date.now();
+    const before = `${data.awaySince}|${data.aloneSince}`;
+    const online = new Set(this.sockets(closing).map(({ user }) => user.uid));
+    const connected = data.players.some((player) => online.has(player.uid));
+    data.awaySince = connected ? null : (data.awaySince ?? now);
+    data.aloneSince = data.players.length >= 2 ? null : (data.aloneSince ?? now);
+    const due = [
+      data.awaySince === null ? null : data.awaySince + AWAY_MS,
+      data.aloneSince === null ? null : data.aloneSince + ALONE_MS,
+    ].filter((at) => at !== null);
+    if (due.length && Math.min(...due) <= now) return this.closeIdle();
+    if (`${data.awaySince}|${data.aloneSince}` !== before) await this.save();
+    if (due.length) await this.ctx.storage.setAlarm(Math.min(...due));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  async closeIdle() {
+    const id = this.data.id;
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        send(ws, { t: 'error', code: 'closed' });
+        ws.close(1000, 'closed');
+      } catch {
+        // Already closed.
+      }
+    }
+    this.data = null;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    await this.notifyHub('/table-update', { id, status: 'finished', players: [] });
+  }
+
   async seat(user, wanted) {
     const player = asPlayer({ ...user, team: undefined });
     // A full side only refuses someone who asked for it; a returning host takes whatever is free.
@@ -348,6 +397,8 @@ export class Table {
     await this.save();
     this.broadcast();
     await this.updateLobby();
+    // Last, since it may close the table.
+    await this.watchIdle();
   }
 
   sit(user, team) {
@@ -392,6 +443,8 @@ export class Table {
     await this.save();
     this.broadcast();
     await this.updateLobby();
+    // Last, since it may close the table.
+    await this.watchIdle();
   }
 
   start(user) {
@@ -593,6 +646,7 @@ export class Table {
       await this.ctx.storage.deleteAll();
       return;
     }
+    if (data.status === 'waiting') return this.watchIdle();
     if (data.status !== 'playing') return;
     if (now < data.deadline) {
       await this.ctx.storage.setAlarm(data.deadline);
