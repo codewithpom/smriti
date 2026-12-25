@@ -566,6 +566,12 @@ function versusSide(side, index, size) {
   return node;
 }
 
+// An extra line under the next intros, such as the head to head record. Empty clears it.
+let versusNote = '';
+export function setVersusNote(text) {
+  versusNote = text || '';
+}
+
 // The intro before a match: 2 sides face each other, 3 to 8 sit in rows. A tap skips it.
 export function versus(host, sides, line) {
   if (!host || !sides?.length) return Promise.resolve();
@@ -577,7 +583,8 @@ export function versus(host, sides, line) {
   const grid = el('span', { class: duel ? 'fx-sides duel' : 'fx-sides' }, ...(duel ? [cells[0], vs, cells[1]] : cells));
   if (!duel) grid.style.setProperty('--columns', sides.length <= 3 ? sides.length : Math.ceil(sides.length / 2));
   const node = el('button', { type: 'button', class: 'fx-versus', 'aria-label': `${sides.map((side) => side.name).join(' versus ')}. ${line || ''} Tap to skip.` },
-    duel ? null : vs, grid, line ? el('span', { class: 'fx-versus-line', text: line }) : null);
+    duel ? null : vs, grid, line ? el('span', { class: 'fx-versus-line', text: line }) : null,
+    versusNote ? el('span', { class: 'fx-versus-line', text: versusNote }) : null);
   host.classList.add('fx-host');
   host.append(node);
   node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, fill: 'backwards' });

@@ -54,6 +54,8 @@ const SCHEMA = [
   // `uids` is ' uid uid ' so one instr() finds a player's games.
   'CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, game TEXT NOT NULL, at INTEGER NOT NULL, private INTEGER NOT NULL, uids TEXT NOT NULL, data TEXT NOT NULL, details TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS history_at ON history (at)',
+  'CREATE TABLE IF NOT EXISTS rivals (uid TEXT NOT NULL, rival TEXT NOT NULL, game TEXT NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL, draws INTEGER NOT NULL, PRIMARY KEY (uid, rival, game))',
+  'CREATE TABLE IF NOT EXISTS rivals_counted (id INTEGER PRIMARY KEY)',
 ];
 
 // Returns the message object, or null for anything that is not a small enough JSON object with a string `t`.
@@ -135,6 +137,7 @@ export class Hub {
     this.ctx = ctx;
     this.env = env;
     for (const statement of SCHEMA) this.sql(statement);
+    this.countOldRivals();
     // The common voice room. Nothing about it is stored.
     this.voiceRoom = createVoiceRoom({
       env,
@@ -323,6 +326,7 @@ export class Hub {
       case 'invite.clear': return this.clearInvite(user, input);
       case 'board': return this.board(ws, input);
       case 'coins.board': return this.coinsBoard(ws);
+      case 'h2h': return this.headToHead(ws, user, input);
       case 'history': return this.history(ws, user, input);
       case 'history.get': return this.historyRow(ws, user, input);
       case 'voice.kick':
@@ -534,6 +538,57 @@ export class Hub {
     send(ws, { t: 'board', game: 'coins', rows });
   }
 
+  headToHead(ws, user, input) {
+    const { game, uids } = input;
+    if (!(typeof game === 'string' && Object.hasOwn(GAMES, game))) return 'bad_message';
+    if (!Array.isArray(uids) || !uids.length || uids.length > 8 || !uids.every((uid) => typeof uid === 'string' && UID.test(uid))) return 'bad_message';
+    const rows = [...new Set(uids)].filter((uid) => uid !== user.uid).map((uid) => {
+      const here = [0, 0, 0];
+      const all = [0, 0, 0];
+      for (const row of this.sql('SELECT game, wins, losses, draws FROM rivals WHERE uid = ? AND rival = ?', user.uid, uid)) {
+        const record = [row.wins, row.losses, row.draws];
+        record.forEach((n, i) => {
+          all[i] += n;
+          if (row.game === game) here[i] += n;
+        });
+      }
+      return { uid, here, all };
+    });
+    send(ws, { t: 'h2h', game, rows });
+  }
+
+  // Adds one result to the record of every pair of people who faced each other.
+  countRivals(game, players, winners, draw) {
+    for (const me of players) {
+      for (const them of players) {
+        if (!UID.test(me?.uid ?? '') || !UID.test(them?.uid ?? '') || me.uid === them.uid) continue;
+        if (me.team !== undefined && me.team === them.team) continue;
+        const won = !draw && winners.includes(me.uid) && !winners.includes(them.uid);
+        const lost = !draw && winners.includes(them.uid) && !winners.includes(me.uid);
+        if (!draw && !won && !lost) continue;
+        this.sql(
+          'INSERT INTO rivals (uid, rival, game, wins, losses, draws) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (uid, rival, game) DO UPDATE SET wins = wins + excluded.wins, losses = losses + excluded.losses, draws = draws + excluded.draws',
+          me.uid,
+          them.uid,
+          game,
+          won ? 1 : 0,
+          lost ? 1 : 0,
+          draw ? 1 : 0,
+        );
+      }
+    }
+  }
+
+  // Games finished before head to head existed, taken from the history, once.
+  countOldRivals() {
+    if (this.sql('SELECT id FROM rivals_counted').length) return;
+    this.sql('INSERT INTO rivals_counted (id) VALUES (1)');
+    for (const { data } of this.sql('SELECT data FROM history')) {
+      const { game, players, winners, draw, ranked } = JSON.parse(data);
+      if (ranked) this.countRivals(game, players, winners.map((seat) => players[seat].uid), draw);
+    }
+  }
+
   history(ws, user, input) {
     const { game, mine, before } = input;
     if (game !== null && !(typeof game === 'string' && Object.hasOwn(GAMES, game))) return 'bad_message';
@@ -655,6 +710,9 @@ export class Hub {
     if (played > 0) this.record(body);
     if (!ranked || this.sql('SELECT id FROM results WHERE id = ?', id).length) return reply({ ok: true });
     this.sql('INSERT INTO results (id) VALUES (?)', id);
+    this.countRivals(game, players, winners, draw);
+    const uids = new Set(players.map((player) => player?.uid));
+    for (const { ws, user } of this.sockets()) if (uids.has(user.uid)) send(ws, { t: 'h2h.changed' });
     for (const player of players) {
       const { uid } = player ?? {};
       if (typeof uid !== 'string' || !UID.test(uid)) continue;
