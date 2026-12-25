@@ -210,3 +210,20 @@ SFU API: base `https://rtc.live.cloudflare.com/v1/apps/<SFU_APP_ID>`, `Authoriza
 - Board renderers: `mount(host, {send, nameOf, ui})`. `ui = {sheet(name, {icon, label, content}) , badge(name, text)}`: `sheet` adds (or updates) a button in the table's top bar that opens `content` in a bottom sheet; `content` is a node the renderer keeps updating. The history replay calls renderers without `ui`, so every use is optional.
 - The board host `.gm-play` is a size container (`container: play / size`) with a definite height. A board must fit it with `cqw`/`cqh`/`cqmin` at 320x420 CSS px and up, without scrolling.
 - `js/games/fx.js` adds: `moment(host, text, {level: 'small'|'medium'|'huge', tone})`, `buzz(pattern)`, `duck(bool)`, `crowd(level 0..1)` and `heartbeat(bool)` (both stop on mute, on hidden pages and with `quiet()`), `quiet()`, `versus(host, sides, line)`, `podium({title, places, awards})`, `shake(host, strength)`, `burst(host, {x, y, kind, count})`. `stamp`, `confetti` and `sound` keep working.
+
+# Rooms, presence, watchers, voice invites (overrides anything above that differs)
+
+## Closing idle waiting tables (Table)
+- A `waiting` table closes after 2 minutes with no seated player connected (zero seated counts), or after 10 minutes with fewer than 2 seated players, connected or not. Each clock restarts when its condition stops being true. Watchers do not count. Playing and finished tables are unchanged.
+- Uses the object's one alarm; new stored fields are read with a default.
+- Closing: every socket gets `{t:'error', code:'closed'}` and is closed, the Hub gets `/table-update` with `status: 'finished'` (forgets it, no result), storage is deleted.
+
+## Watchers (Table)
+- State adds `watchers: [{pid,label}]`: connected, not seated, one per uid. `spectators` stays as the count.
+
+## Voice invites (Hub WebSocket)
+- `{t:'voice.invite', pid, table?}`. Without `table`: an invite to the common voice room; the sender must be in it (`not_in_voice`). With `table`: an invite to that game's voice; the sender must be seated or its host (`not_seated`), and the guest is let into a private table exactly as by `invite`, but gets no game-invite message.
+- `{t:'voice.bring', table}`: the table invite for every person now in the common voice room except the sender; the sender must be seated or host.
+- The target's sockets get `{t:'voice.invite', from:{uid,pid,label}, table: <lobby entry>|null}`. Nothing is stored for the toast, so only people online get it.
+- The sender gets `{t:'voice.invited', n}` (people the invite reached).
+- One invite per sender and target per 30 s, one `voice.bring` per sender per 60 s -> `slow_down`. Unknown table, bad pid or own pid -> `bad_message`.
