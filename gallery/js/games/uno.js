@@ -496,7 +496,8 @@ export function mount(host, { send, nameOf, ui }) {
     if (moves.length) {
       const playable = moves.some((move) => move.play !== undefined);
       if (pending) return playable ? `Stack or take ${pending}` : `Take ${pending}`;
-      if (view.drawn) return playable ? 'Play it or pass' : 'No match. Pass';
+      if (view.drawn) return playable ? 'Play a card or pass' : 'No match. Pass';
+      if (!playable && view.hand?.length === 1 && !/^\d$/.test(view.hand[0].v)) return 'Finish on a number. Draw';
       return playable ? 'Your turn' : 'No match. Draw';
     }
     const name = seatName(view.current);
