@@ -8,7 +8,8 @@ import { captionFor } from '../games/captions.js';
 import * as history from './game-history.js';
 import { canFullscreen, closeSheets, enterFullscreen, keepAwake, leaveFullscreen, onFullscreen, openSheet, toggleFullscreen } from '../games/shell.js';
 import { openVoice } from '../voice.js';
-import { lounge, loungeCard, voiceControls } from '../voice-lounge.js';
+import { inLounge, joinLounge, lounge, loungeCard, voiceControls } from '../voice-lounge.js';
+import { onlineList } from '../online-list.js';
 import { art, face, gameName, META, muteButton, TEAM_NAMES } from './game-history.js';
 
 const LOAD = {
@@ -634,6 +635,48 @@ function mountTable(host, ctx, id) {
     });
   };
   const voicePanel = voiceControls(talk, { players: () => table?.players.filter(Boolean) ?? [] });
+  // Switch between this table's voice and the common room; keeps the mute state.
+  const gameVoiceBtn = el('button', { type: 'button', class: 'lb-btn', onclick: () => switchVoice('game') }, '🎮 Game voice');
+  const globalVoiceBtn = el('button', { type: 'button', class: 'lb-btn', onclick: () => switchVoice('global') }, '🌐 Voice room');
+  const switchRow = el('div', { class: 'lb-actions vt-switch' }, gameVoiceBtn, globalVoiceBtn);
+  const bringBtn = el('button', { type: 'button', class: 'lb-btn', onclick: () => {
+    hub.send({ t: 'voice.bring', table: id });
+    notify('Inviting voice friends.');
+  } }, '📣 Bring voice friends here');
+  const inviteList = onlineList({ onInvite: (pid) => hub.send({ t: 'voice.invite', pid, table: id }) });
+  const inviteBox = el('div', { class: 'vt-invite' }, el('h3', { class: 'vt-title', text: 'Invite to voice' }), bringBtn, inviteList);
+  voicePanel.append(switchRow, inviteBox);
+  const canInvite = () => table?.you != null || hostUid(table?.host) === hub.state.me?.uid;
+  function drawVoiceExtras() {
+    gameVoiceBtn.hidden = talk.joined;
+    globalVoiceBtn.hidden = inLounge() && !talk.joined;
+    inviteBox.hidden = !canInvite();
+  }
+  offs.push(() => inviteList.destroy?.());
+  async function switchVoice(to) {
+    // The mute state comes from the room being left.
+    const wasMuted = to === 'global' ? talk.muted : inLounge() && lounge.voice.muted;
+    if (to === 'global') {
+      talk.leave();
+      const ok = await joinLounge();
+      if (!ok) notify('Could not join the voice room.');
+      else if (!wasMuted) lounge.voice.setMuted(false);
+    } else {
+      await talk.join().catch(() => {});
+      if (talk.joined) talk.setMuted(wasMuted);
+    }
+    drawVoiceExtras();
+  }
+  // Accepting a game-voice invite leaves the table page with this key set: join once.
+  function maybeJoinVoice() {
+    if (closed || talk.joined || joiningVoice) return;
+    if (sessionStorage.getItem('smriti.voiceJoin') !== id) return;
+    sessionStorage.removeItem('smriti.voiceJoin');
+    talk.join().catch(() => {});
+  }
+  const onVoiceJoin = (event) => { if (event.detail === id) maybeJoinVoice(); };
+  window.addEventListener('smriti:voice-join', onVoiceJoin);
+  offs.push(() => window.removeEventListener('smriti:voice-join', onVoiceJoin));
   // The panel's mic button holds the state, also while the microphone is being asked for.
   const panelMic = voicePanel.querySelector('.voice-mic');
   const openVoiceSheet = () => showSheet('Voice', voicePanel);
@@ -674,7 +717,13 @@ function mountTable(host, ctx, id) {
     drawVoiceTool();
     voiceRow.hidden = !talk.joined;
     duck(talk.joined && talk.speaking.size > 0);
+    // The server says "full" after join() has returned, so the way back is taken here.
+    if (talk.error === 'full' && lounge.canReturn) {
+      notify('The game voice room is full, so you are back in the voice room.');
+      lounge.returnFromTable();
+    }
     backRoom.draw();
+    drawVoiceExtras();
     layoutTools();
     closeWhenIdle();
   }
@@ -688,7 +737,9 @@ function mountTable(host, ctx, id) {
 
   const tools = el('div', { class: 'gm-tools' });
   const overflow = el('div', { class: 'gm-rows' });
-  const watching = el('p', { class: 'lb-small' });
+  const watching = el('button', { type: 'button', class: 'lb-btn is-plain lb-watchers', onclick: () => showSheet('Watching', watchersList) });
+  const watchersList = el('ul', { class: 'lb-watchers-list', 'aria-label': 'Watching' });
+  let seenWatchers = null; // pids already shown; null until the first state
   const resignBox = el('div', { class: 'lb-actions' });
   const linkNote = el('p', { class: 'lb-small', role: 'status' });
   const copy = el('button', { type: 'button', class: 'lb-btn is-plain', onclick: () => copyLink(linkNote) }, '🔗 Copy link');
@@ -971,10 +1022,26 @@ function mountTable(host, ctx, id) {
     if (!wanted.invite) openPanels.get('Invite')?.close();
   }
 
+  function notify(text) {
+    const toast = el('div', { class: 'toast', role: 'status' }, el('span', { text }));
+    document.body.append(toast);
+    setTimeout(() => toast.remove(), 3000);
+  }
+
   // Resigning asks once more, inside the sheet.
   function renderMore() {
-    const count = Number(table?.spectators) || 0;
+    const list = table?.watchers ?? [];
+    const count = Number(table?.spectators) || list.length;
     watching.textContent = `${table?.you == null ? 'You are watching. ' : ''}👀 ${count} watching`;
+    watchersList.replaceChildren(...(list.length
+      ? list.map((w) => el('li', { text: playerName(w) }))
+      : [el('li', { class: 'lb-small', text: 'Nobody else is watching yet.' })]));
+    const pids = new Set(list.map((w) => w.pid));
+    if (seenWatchers) {
+      const fresh = list.filter((w) => !seenWatchers.has(w.pid) && w.pid !== hub.state.me?.pid);
+      if (fresh.length) notify(`${playerName(fresh[0])} is watching`);
+    }
+    seenWatchers = pids;
     matchLink.hidden = table?.status !== 'finished';
     const canResign = table?.status === 'playing' && table.you != null;
     if (!canResign) confirming = false;
@@ -1249,6 +1316,8 @@ function mountTable(host, ctx, id) {
     renderResult();
     renderMore();
     syncTicker();
+    maybeJoinVoice();
+    drawVoiceExtras();
     renderBoard();
   }
 
@@ -1295,6 +1364,19 @@ function mountTable(host, ctx, id) {
       ctx.go(`#/games/${encodeURIComponent(msg.id)}`, true);
     } else if (msg.t === 'react') {
       flyReaction(stage, msg.r, playerName(msg.by));
+    } else if (msg.t === 'error' && msg.code === 'closed') {
+      closed = true;
+      talk.leave();
+      socket.close();
+      showReactions(false);
+      notice.replaceChildren(
+        el('span', { text: 'This table closed because nobody was around.' }), ' ',
+        el('a', { class: 'lb-btn', href: '#/games' }, 'Back to games'));
+      error.textContent = '';
+      // Nothing of the old table can be used, so only the notice stays.
+      seats.hidden = true;
+      turnLine.textContent = 'Table closed';
+      thumb.hidden = true;
     } else if (msg.t === 'error') {
       error.textContent = TABLE_ERRORS[msg.code] || TABLE_ERRORS.bad_message;
       voteFailed();

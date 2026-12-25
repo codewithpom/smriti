@@ -3,6 +3,7 @@
 import { hub, personOf, playerName, confirmButton } from './live.js';
 import { el, avatar, icon } from './util.js';
 import { openVoice } from './voice.js';
+import { inviteToVoice, onlineList } from './online-list.js';
 
 const ROOM_SIZE = 30;
 const CARD_FACES = 6;
@@ -97,6 +98,16 @@ export const lounge = {
     return lounge.join();
   },
 };
+
+// For the games and the chat page: is the person in the common room, and join it when not.
+export function inLounge() {
+  return voice.joined;
+}
+
+export function joinLounge() {
+  if (voice.joined) return Promise.resolve(true);
+  return Promise.resolve(lounge.join()).then(() => voice.joined, () => false);
+}
 
 for (const type of HUB_TYPES) {
   hub.on(type, (message) => {
@@ -390,9 +401,11 @@ export function voiceControls(target, { players } = {}) {
 function openControls() {
   const count = el('span', { class: 'muted small' });
   const close = el('button', { type: 'button', class: 'btn', onclick: () => dialog.close() }, 'Close');
+  const invites = onlineList({ onInvite: inviteToVoice });
   const dialog = el('dialog', { class: 'voice-dialog', 'aria-label': 'Voice room' },
     el('div', { class: 'voice-head' }, el('h2', { text: 'Voice room' }), count, close),
-    voiceControls(voice));
+    voiceControls(voice),
+    el('section', { class: 'vt-invite' }, el('h3', { class: 'vt-title', text: 'Invite to the voice room' }), invites));
   const off = lounge.onChange(() => {
     count.textContent = `${voice.peers.length} of ${ROOM_SIZE}`;
     if (!voice.joined) dialog.close();
@@ -401,6 +414,7 @@ function openControls() {
   count.textContent = `${voice.peers.length} of ${ROOM_SIZE}`;
   dialog.addEventListener('close', () => {
     off();
+    invites.destroy?.();
     window.removeEventListener('hashchange', shut);
     dialog.remove();
   });

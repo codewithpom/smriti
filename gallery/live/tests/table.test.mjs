@@ -110,7 +110,7 @@ test('timers: an absent chess player forfeits, and a quick forfeit is not ranked
   const w = await world();
   const { id, host, a } = await open(w, 'chess', 2);
   const b = await w.join(w.table(id), B);
-  assert.equal(w.table(id).ctxForTest.alarm, null); // a waiting table costs nothing
+  assert.ok(w.table(id).ctxForTest.alarm > Date.now()); // a waiting table has only its idle clock (rooms.test.mjs)
   await b.say({ t: 'sit' });
   assert.ok(w.table(id).ctxForTest.alarm > Date.now());
   await toss(a, b);

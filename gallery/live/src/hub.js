@@ -34,6 +34,9 @@ const CALL_TYPES = new Set(['voice.publish', 'voice.answer', 'voice.signal']);
 const MAX_VOICE = 30;
 const MAX_KEYS = 100;
 const MAX_INVITES = 50;
+// Voice invites: one per sender and target per 30 s, one bring per sender per 60 s.
+const VOICE_INVITE_MS = 30 * 1000;
+const VOICE_BRING_MS = 60 * 1000;
 const MAX_MUTE_MINUTES = 60 * 24 * 365;
 const TABLE_ID = /^[a-z0-9]{10}$/;
 const UID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -147,6 +150,8 @@ export class Hub {
       maySpeak: (user) => !this.isMuted(user.uid),
       startMuted: true,
     });
+    // Last voice invite times, in memory only.
+    this.voiceSent = new Map();
     autoPong(ctx);
   }
 
@@ -331,6 +336,8 @@ export class Hub {
       case 'history.get': return this.historyRow(ws, user, input);
       case 'voice.kick':
       case 'voice.silence': return this.moderateVoice(user, input);
+      case 'voice.invite': return this.voiceInvite(ws, user, input);
+      case 'voice.bring': return this.voiceBring(ws, user, input);
       default: return this.voiceRoom.owns(input.t) ? this.voiceRoom.handle(ws, user, input) : 'bad_message';
     }
   }
@@ -490,19 +497,74 @@ export class Hub {
     const entry = this.lobby().find((item) => item.id === id);
     if (!entry) return 'bad_message';
     if (entry.host.uid !== user.uid && !entry.players.some((player) => player.uid === user.uid)) return 'not_seated';
+    const code = await this.addInvite(user, entry, pid, false);
+    if (code) return code;
+    // A private table appears in the guest's list as soon as they are invited.
+    this.broadcastTables();
+    this.broadcast({ t: 'invite', table: { ...entry, from: asPlayer(user) } }, (other) => other.pid === pid);
+  }
+
+  // Lets pid into a private table. A quiet invite (from voice) starts cleared, so it never shows as a pending game invite.
+  async addInvite(user, entry, pid, quiet) {
+    const id = entry.id;
     const [existing] = this.sql('SELECT cleared FROM invites WHERE table_id = ? AND pid = ?', id, pid);
-    const from = asPlayer(user);
     if (!existing) {
       const [count] = this.sql('SELECT COUNT(*) AS n FROM invites WHERE table_id = ?', id);
       if (count.n >= MAX_INVITES) return 'full';
-      this.sql('INSERT INTO invites (table_id, pid, sender, cleared) VALUES (?, ?, ?, 0)', id, pid, JSON.stringify(from));
+      this.sql('INSERT INTO invites (table_id, pid, sender, cleared) VALUES (?, ?, ?, ?)', id, pid, JSON.stringify(asPlayer(user)), quiet ? 1 : 0);
       await this.table(id).fetch('https://live/invite', { method: 'POST', body: JSON.stringify({ pid }) });
-    } else if (existing.cleared) {
-      this.sql('UPDATE invites SET cleared = 0, sender = ? WHERE table_id = ? AND pid = ?', JSON.stringify(from), id, pid);
+    } else if (existing.cleared && !quiet) {
+      this.sql('UPDATE invites SET cleared = 0, sender = ? WHERE table_id = ? AND pid = ?', JSON.stringify(asPlayer(user)), id, pid);
     }
-    // A private table appears in the guest's list as soon as they are invited.
+    return null;
+  }
+
+  // Only people online get a voice invite; nothing is stored for it. Without a table it is to the common voice room.
+  async voiceInvite(ws, user, input) {
+    const { pid, table: id = null } = input;
+    if (typeof pid !== 'string' || !PID.test(pid) || pid === user.pid) return 'bad_message';
+    if (id !== null && (typeof id !== 'string' || !TABLE_ID.test(id))) return 'bad_message';
+    let entry = null;
+    if (id !== null) {
+      entry = this.lobby().find((item) => item.id === id);
+      if (!entry) return 'bad_message';
+      if (entry.host.uid !== user.uid && !entry.players.some((player) => player.uid === user.uid)) return 'not_seated';
+    } else if (!this.voiceRoom.peers().some((peer) => peer.uid === user.uid)) return 'not_in_voice';
+    if (this.throttled(`invite:${user.uid}:${pid}`, VOICE_INVITE_MS)) return 'slow_down';
+    if (entry) {
+      const code = await this.addInvite(user, entry, pid, true);
+      if (code) return code;
+      this.broadcastTables();
+    }
+    const reached = this.online().includes(pid) ? 1 : 0;
+    this.broadcast({ t: 'voice.invite', from: asPlayer(user), table: entry }, (other) => other.pid === pid);
+    send(ws, { t: 'voice.invited', n: reached });
+  }
+
+  // Invites every person now in the common voice room (except the sender) into a table.
+  async voiceBring(ws, user, input) {
+    const { table: id } = input;
+    if (typeof id !== 'string' || !TABLE_ID.test(id)) return 'bad_message';
+    const entry = this.lobby().find((item) => item.id === id);
+    if (!entry) return 'bad_message';
+    if (entry.host.uid !== user.uid && !entry.players.some((player) => player.uid === user.uid)) return 'not_seated';
+    if (this.throttled(`bring:${user.uid}`, VOICE_BRING_MS)) return 'slow_down';
+    let n = 0;
+    for (const peer of this.voiceRoom.peers().filter((item) => item.uid !== user.uid && PID.test(item.pid))) {
+      if (await this.addInvite(user, entry, peer.pid, true)) continue;
+      n += 1;
+      this.broadcast({ t: 'voice.invite', from: asPlayer(user), table: entry }, (other) => other.pid === peer.pid);
+    }
     this.broadcastTables();
-    this.broadcast({ t: 'invite', table: { ...entry, from } }, (other) => other.pid === pid);
+    send(ws, { t: 'voice.invited', n });
+  }
+
+  // True when the key was used less than ms ago; otherwise it is marked as used now.
+  throttled(key, ms) {
+    const now = Date.now();
+    if (now - (this.voiceSent.get(key) ?? -Infinity) < ms) return true;
+    this.voiceSent.set(key, now);
+    return false;
   }
 
   clearInvite(user, input) {

@@ -230,6 +230,11 @@ function upsertInvite(invite) {
   state.invites = [...state.invites.filter((item) => item.id !== invite.id), invite];
 }
 
+// Codes from voice invites that the UI shows as a short note.
+const INVITE_ERRORS = {
+  slow_down: 'Wait a moment before inviting again.',
+  not_in_voice: 'Join the voice room first to invite people.',
+};
 function apply(msg) {
   if (msg.t === 'hello') {
     state.me = msg.me;
@@ -259,6 +264,8 @@ function apply(msg) {
     state.online = msg.pids || [];
   } else if (msg.t === 'voice') {
     state.voice = { on: state.voice.on, peers: msg.peers || [] };
+  } else if (msg.t === 'error' && INVITE_ERRORS[msg.code]) {
+    emit('invite.error', { text: INVITE_ERRORS[msg.code] });
   }
   emit(msg.t, msg);
 }

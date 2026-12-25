@@ -13,7 +13,7 @@ import * as review from './views/review.js';
 import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
 import { hub, playerName } from './live.js';
-import { lounge, mountLoungeBar } from './voice-lounge.js';
+import { lounge, mountLoungeBar, joinLounge } from './voice-lounge.js';
 import { enterFullscreen } from './games/shell.js';
 
 const SITE = 'RKMV Gallery';
@@ -222,8 +222,30 @@ function showInvite({ table }) {
   document.body.append(toast);
 }
 
+// A voice invite: to the common room, or to a game's voice room.
+function joinVoiceInvite(table) {
+  closeToast();
+  if (!table) {
+    joinLounge();
+    return;
+  }
+  sessionStorage.setItem('smriti.voiceJoin', table.id);
+  location.hash = '#/games/' + table.id;
+  window.dispatchEvent(new CustomEvent('smriti:voice-join', { detail: table.id }));
+}
+function showVoiceInvite({ from, table }) {
+  closeToast();
+  const who = from ? playerName(from) : 'Someone';
+  toast = el('div', { class: 'toast', role: 'status' },
+    el('span', { text: `${who} invited you to ${table ? 'game voice' : 'voice'}.` }),
+    el('button', { type: 'button', class: 'btn btn-primary', onclick: () => joinVoiceInvite(table) }, 'Join'),
+    el('button', { type: 'button', class: 'btn btn-quiet', onclick: closeToast }, 'Dismiss'));
+  document.body.append(toast);
+}
+
 function initLive() {
   if (REVIEW) hub.disable();
+  hub.on('voice.invite', showVoiceInvite);
   for (const type of ['status', 'hello', 'chat', 'chat.del', 'coins', 'tables', 'invite', 'invite.clear', 'unread']) hub.on(type, showLive);
   hub.on('invite', showInvite);
 }

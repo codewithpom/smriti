@@ -414,3 +414,26 @@ body.in-lounge .toast {
   max-height: 120px;
   overflow-y: auto;
 }
+
+/* Rooms, watchers and voice invites */
+.lb-watchers { min-height: 44px; min-width: 44px; }
+.lb-watchers-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lb-watchers-list li { min-height: 44px; display: flex; align-items: center; }
+.vt-switch { flex-wrap: wrap; }
+.vt-switch .lb-btn { min-height: 44px; flex: 1 1 140px; }
+.vt-invite { display: grid; gap: 8px; margin-top: 12px; }
+.vt-title { margin: 0; font-size: 1rem; }
+.vt-invite .lb-btn { min-height: 44px; }
+@media (max-width: 360px) {
+  .vt-switch .lb-btn { flex-basis: 100%; }
+}
+
+/* Online list with voice invites (chat, voice room and table voice). */
+.online-list { display: grid; gap: 8px; }
+.online-toggle, .online-invite { min-height: 44px; }
+.online-toggle { justify-self: start; }
+.online-body { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; }
+.online-body[hidden] { display: none; }
+.online-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.online-note:empty { display: none; }
+.online-who { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
