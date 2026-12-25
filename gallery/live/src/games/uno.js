@@ -101,16 +101,24 @@ function turn(state) {
   return state.winner === null ? [state.current] : [];
 }
 
-function canPlay(state, seat, index) {
+// A lone special card is never played, so the final move is always a number.
+function fits(state, seat, index) {
   const hand = state.hands[seat];
   const card = hand[index];
   const top = state.discard[state.discard.length - 1];
+  if (hand.length === 1 && !isNumber(card)) return false;
   // A stacked penalty only takes a +2 on a +2, or a +4 on either.
   if (state.pending) return card.v === '+4' || (card.v === '+2' && top.v === '+2');
-  if (state.drawn && index !== state.drawnIndex) return false;
   if (card.v === '+4') return !hand.some((other) => other.c === state.color);
   if (card.c === 'w') return true;
   return card.c === state.color || card.v === top.v;
+}
+
+// A playable drawn card must be the one played; an unplayable one frees the rest of the hand.
+function canPlay(state, seat, index) {
+  if (!fits(state, seat, index)) return false;
+  const mustPlayDrawn = state.drawn && state.drawnIndex >= 0 && fits(state, seat, state.drawnIndex);
+  return !mustPlayDrawn || index === state.drawnIndex;
 }
 
 function legal(input, seat) {

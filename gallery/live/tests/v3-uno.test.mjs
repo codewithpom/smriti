@@ -171,3 +171,54 @@ test('table: a catch out of turn is applied but leaves the clock and the ranked 
   assert.equal(a.ws.last('state').events[0].type, 'catch');
   assert.deepEqual([data.deadline, data.moves, ctxForTest.alarm, data.misses[2]], [...before, 1]);
 });
+
+test('a lone special card cannot be played: skip, reverse, +2, wild and +4 are all refused', () => {
+  for (const code of ['rskip', 'rrev', 'r+2', 'wwild', 'w+4']) {
+    const s = table([[code], ['g1', 'g2']], { top: 'r7', current: 0, options: { stack: true } });
+    assert.deepEqual(uno.legal(s, 0), [{ draw: true }], code);
+    assert.throws(() => go(s, 0, { play: 0, color: 'r' }), /illegal/, code);
+  }
+});
+
+test('a lone number wins the round', () => {
+  const s = table([['r5'], ['g1', 'g2']], { top: 'r7', current: 0 });
+  assert.deepEqual(uno.legal(s, 0), [{ play: 0 }, { draw: true }]);
+  assert.deepEqual(uno.result(go(s, 0, { play: 0 }).state), { winners: [0], draw: false });
+});
+
+test('a lone +2 that cannot be stacked leaves only the draw', () => {
+  const s = table([['r+2'], ['g1', 'g2']], { top: 'r+2', current: 0, pending: 2, options: { stack: true } });
+  assert.deepEqual(uno.legal(s, 0), [{ draw: true }]);
+  const after = go(s, 0, { draw: true }).state;
+  assert.deepEqual([sizes(after)[0], uno.view(after, null).pending, uno.view(after, null).current], [3, 0, 1]);
+});
+
+test('after a drawn card that cannot be played, any older playable card may go, or pass', () => {
+  let s = table([['r2'], ['g1', 'g2']], { top: 'r7', current: 0, deck: [card('b3')] });
+  s = go(s, 0, { draw: true }).state;
+  assert.deepEqual(uno.legal(s, 0), [{ play: 0 }, { pass: true }]);
+  s = go(s, 0, { play: 0 }).state;
+  assert.deepEqual([sizes(s)[0], uno.view(s, null).current], [1, 1]);
+});
+
+test('after a drawn card that can be played, only that card or a pass is legal', () => {
+  let s = table([['r2'], ['g1', 'g2']], { top: 'r7', current: 0, deck: [card('r4')] });
+  s = go(s, 0, { draw: true }).state;
+  assert.deepEqual(uno.legal(s, 0), [{ play: 1 }, { pass: true }]);
+  assert.throws(() => go(s, 0, { play: 0 }), /illegal/);
+  s = go(s, 0, { play: 1 }).state;
+  assert.deepEqual([sizes(s)[0], uno.view(s, null).current], [1, 1]);
+});
+
+test('drawing from an empty deck keeps the older cards playable', () => {
+  let s = table([['b3', 'r2'], ['g1', 'g2']], { top: 'r7', current: 0, deck: [] });
+  s = go(s, 0, { draw: true }).state;
+  assert.equal(s.last.n, 0);
+  assert.deepEqual(uno.legal(s, 0), [{ play: 1 }, { pass: true }]);
+});
+
+test('a timeout still completes the turn when the drawn card cannot be played', () => {
+  const s = table([['b3'], ['g1', 'g2']], { top: 'r7', current: 0, deck: [card('b4')] });
+  const late = uno.timeout(s, 0, rng);
+  assert.deepEqual([sizes(late)[0], uno.view(late, null).current], [2, 1]);
+});
