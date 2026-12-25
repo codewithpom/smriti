@@ -84,6 +84,7 @@ The emulator is a Java program, which is the only reason a JDK appears in the se
 - A browser opens one socket to the hub (`/api/live/hub`) and one to each table it sits at (`/api/live/table/<id>`). The Pages Function checks the login and approval, sets the identity headers itself, and hands the socket to the Durable Object. Nothing the browser sent, including the token, reaches the object.
 - Browsers send moves. The table applies the rules, the dice, the cards and the timers, and it never sends a hidden hand to anyone else.
 - A rematch goes from the table to the hub, which lists the new table and starts it. The message formats are in [`gallery/live/CONTRACT.md`](../gallery/live/CONTRACT.md).
+- The hub keeps a head-to-head record for each pair of players who faced each other in a ranked game, and shows a player only their own.
 
 ### Voice
 
