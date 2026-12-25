@@ -2,7 +2,8 @@
 import { hub, openTable, playerName } from '../live.js';
 import { store } from '../store.js';
 import { el } from '../util.js';
-import { avatar, buzz, duck, flyReaction, quiet, reduced, REACTIONS, sound, sticker } from '../games/fx.js';
+import { avatar, buzz, duck, flyReaction, quiet, reduced, REACTIONS, setVersusNote, sound, sticker } from '../games/fx.js';
+import { rankRivals, rivalLine } from '../games/rivals.js';
 import { captionFor } from '../games/captions.js';
 import * as history from './game-history.js';
 import { canFullscreen, closeSheets, enterFullscreen, keepAwake, leaveFullscreen, onFullscreen, openSheet, toggleFullscreen } from '../games/shell.js';
@@ -554,6 +555,9 @@ function mountTable(host, ctx, id) {
   const strip = el('div', { class: 'lb-bar', hidden: true }, turnLine, ring);
   const seats = el('div', { class: 'lb-seats', 'aria-label': 'Seats', role: 'group', hidden: true });
   const boardHost = el('div', { class: 'gm-play' });
+  const rivalry = el('div', { class: 'lb-rivals', hidden: true });
+  let rivals = []; // your record against each person on the other side
+  let rivalsAsked = '';
   const stage = el('div', { class: 'lb-stage' }, seats, boardHost,
     el('div', { class: 'gm-notes' }, el('div', { class: 'live-notice' }, notice, retry, replayLink), error));
   const banner = el('div', { class: 'lb-result', role: 'status', hidden: true });
@@ -884,6 +888,37 @@ function mountTable(host, ctx, id) {
       action);
   }
 
+  // The people on the other side of the table from you.
+  function opponents() {
+    const me = table?.you == null ? null : table.players[table.you];
+    if (!me) return [];
+    return table.players.filter((player) => player && player.uid !== me.uid && (me.team === undefined || player.team !== me.team));
+  }
+
+  // Asked once for each set of opponents, and again when the hub says a result was counted.
+  function askRivals() {
+    const uids = opponents().map((player) => player.uid);
+    const key = uids.join(' ');
+    if (key === rivalsAsked) return;
+    if (!key || hub.send({ t: 'h2h', game: table.game, uids })) rivalsAsked = key;
+  }
+
+  function rivalLines(limit) {
+    const byUid = new Map(opponents().map((player) => [player.uid, player]));
+    return rankRivals(rivals.filter((row) => byUid.has(row.uid)))
+      .slice(0, limit)
+      .map((row) => rivalLine(playerName(byUid.get(row.uid)), row));
+  }
+
+  // Under the chairs while waiting, and as a line in the intro before the match.
+  function renderRivals() {
+    const lines = table ? rivalLines(3) : [];
+    rivalry.hidden = table?.status !== 'waiting' || !lines.length;
+    rivalry.replaceChildren(...lines.map((line) => el('p', { class: 'lb-small', text: `⚔️ ${line}` })));
+    seats.append(rivalry); // renderSeats rebuilds the chairs, so it goes back under them
+    setVersusNote(lines[0]);
+  }
+
   // Every board shows its own players, so the seats are only for the waiting room.
   function renderSeats() {
     const waiting = table.status === 'waiting';
@@ -1074,7 +1109,8 @@ function mountTable(host, ctx, id) {
     }
     const reason = reasonWords(result);
     const caption = captionFor(table);
-    const key = JSON.stringify([canVote, voted, waiting, names, reason]);
+    const record = rivalLines(2);
+    const key = JSON.stringify([canVote, voted, waiting, names, reason, record]);
     if (key === resultKey) return;
     resultKey = key;
     const end = outcome(result);
@@ -1085,7 +1121,8 @@ function mountTable(host, ctx, id) {
       el('div', { class: 'lb-result-text' },
         el('h2', { text: end.text }),
         reason ? el('p', { class: 'lb-small', text: reason }) : null,
-        caption ? el('p', { class: 'lb-small lb-joke', text: caption }) : null),
+        caption ? el('p', { class: 'lb-small lb-joke', text: caption }) : null,
+        ...record.map((line) => el('p', { class: 'lb-small', text: `⚔️ ${line}` }))),
       names.length ? el('p', { class: 'lb-voters', text: `Wants a rematch: ${names.join(', ')}` }) : '',
       el('div', { class: 'lb-actions lb-center' },
         canVote ? el('button', {
@@ -1206,6 +1243,8 @@ function mountTable(host, ctx, id) {
     root.classList.toggle('is-playing', table.status === 'playing');
     keepAwake(table.status !== 'finished');
     renderSeats();
+    askRivals();
+    renderRivals();
     renderControls();
     renderResult();
     renderMore();
@@ -1299,7 +1338,18 @@ function mountTable(host, ctx, id) {
   };
   document.addEventListener('visibilitychange', onVisible);
   offs.push(
+    hub.on('h2h', (msg) => {
+      if (msg.game !== table?.game) return;
+      rivals = msg.rows;
+      renderRivals();
+      renderResult();
+    }),
+    hub.on('h2h.changed', () => {
+      rivalsAsked = '';
+      if (table) askRivals();
+    }),
     hub.on('hello', () => {
+      rivalsAsked = '';
       if (table) render();
       renderResults();
     }),
@@ -1333,6 +1383,7 @@ function mountTable(host, ctx, id) {
       duck(false);
       socket.close();
       renderer?.destroy();
+      setVersusNote('');
       quiet();
       closeSheets();
       keepAwake(false);

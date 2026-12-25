@@ -102,6 +102,12 @@ view adds `phase, toss, white: seat|null` (null until chosen). `white` moves fir
 - `{t:'history.get', id}` -> `{t:'history.row', row: {...row, details}}` or `error not_found`.
 - A private table's history is visible only to its players.
 
+## Head to head (Hub)
+- `{t:'h2h', game, uids:[uid]}` (1..8 uids, own uid ignored) -> `{t:'h2h', game, rows:[{uid, here:[wins, losses, draws], all:[wins, losses, draws]}]}`: the asker's own record against each of those people, in this game and in all games. Nobody can read a record they are not part of.
+- Counted for ranked results only, private tables included, once per id. Only people on opposite sides count: team mates never, and two losers of a free-for-all never.
+- The first start after this change counts the ranked games already kept in history, once.
+- After a result is counted, `{t:'h2h.changed'}` goes to the hub sockets of its players.
+
 ## Reactions
 Table `{t:'react', r}` with `r` in `gg bro clutch duck rip fire lol sus`, from anyone connected (spectators too), any status -> all sockets get `{t:'react', r, seat: seat|null, by: player}`. No storage write. At most one per 2 s per uid (extra ones are dropped silently). An unknown `r` -> `bad_message`.
 
