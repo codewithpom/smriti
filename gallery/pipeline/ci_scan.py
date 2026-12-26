@@ -264,7 +264,8 @@ def _merge_corrections(remote):
             else:
                 current[field] = value
     if used:
-        people_store.reveal(DATA, current.get("faces", {}).values())
+        # "keep_hidden": other-batch people named by the admin, who must stay visible to admins only.
+        people_store.reveal(DATA, set(current.get("faces", {}).values()) - set(current.get("keep_hidden", [])))
         path.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
     return used
 

@@ -122,6 +122,17 @@ class PeopleTest(Base):
             ci_scan._merge_corrections(store)
         self.assertNotIn("hidden", read(self.data / "people_meta.json")[HIDDEN])
 
+    def test_a_kept_hidden_answer_stays_hidden_in_later_scans(self):
+        write(self.data / "people_meta.json", {HIDDEN: outsider()})
+        store = remote.LocalRemote(self.root / "store")
+        store.put_json("review/corrections/1.json", {"faces": {"p1:0": HIDDEN}, "keep_hidden": [HIDDEN]})
+        with patch.object(ci_scan, "DATA", self.data):
+            ci_scan._merge_corrections(store)
+            store.put_json("review/corrections/2.json", {"faces": {"p2:0": "none"}})
+            ci_scan._merge_corrections(store)
+        self.assertTrue(read(self.data / "people_meta.json")[HIDDEN]["hidden"])
+        self.assertEqual(read(self.data / "corrections.json")["faces"]["p1:0"], HIDDEN)
+
     def test_they_never_reach_the_roster(self):
         roster, _ = seed_roster.prepare({HIDDEN: outsider(), "S1001": person("S1001", "Test One")}, [])
         self.assertEqual(list(roster), ["1001"])
