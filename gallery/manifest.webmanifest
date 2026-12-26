@@ -1,7 +1,7 @@
 {
   "name": "Smriti",
   "short_name": "Smriti",
-  "description": "Private photo archive.",
+  "description": "Private, members-only photo archive for a school batch.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

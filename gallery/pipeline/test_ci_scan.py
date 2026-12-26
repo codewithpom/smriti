@@ -386,6 +386,8 @@ class ScanTest(unittest.TestCase):
         public = site / "public"
         self.assertIn("immutable", (public / "_headers").read_text())
         self.assertTrue((public / "404.html").is_file())
+        self.assertTrue((public / "robots.txt").is_file())
+        self.assertIn('content="https://gallery.pages.dev/icons/share.png"', (public / "index.html").read_text(encoding="utf-8"))
         self.assertEqual([p.name for p in (public / "avatars").iterdir()], [portrait])
         self.assertEqual((public / "avatars" / portrait).read_bytes(), b"portrait")
 

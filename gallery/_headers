@@ -1,4 +1,9 @@
+# Photos and portraits must never turn up in a search engine, even if someone posts a link.
+/avatars/*
+  X-Robots-Tag: noindex, noimageindex
+
 # Photo names never change, so browsers keep them for a year. "private": no shared proxy may store them.
-# Portraits can be replaced under the same name, so the app loads them from /avatars/, which has no rule.
+# Portraits can be replaced under the same name, so the app loads them from /avatars/, which has no cache rule.
 /img/*
+  X-Robots-Tag: noindex, noimageindex
   Cache-Control: private, max-age=31536000, immutable

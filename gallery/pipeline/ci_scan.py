@@ -485,8 +485,18 @@ def publish(remote, dest):
     public.mkdir(parents=True, exist_ok=True)
     for name in ("index.html", "404.html", "_headers"):
         shutil.copy2(GALLERY / name, public / name)
+    # WhatsApp and others only show a preview image given by a full address. It is filled in here so that
+    # the private site's address stays out of the public repository.
+    page = public / "index.html"
+    host = os.environ.get("PAGES_PROJECT", "")
+    if re.fullmatch(r"[a-z0-9-]+", host):
+        page.write_bytes(page.read_bytes().replace(b'content="/icons/share.png"',
+                                                   f'content="https://{host}.pages.dev/icons/share.png"'.encode()))
     for folder in ("css", "js"):
         shutil.copytree(GALLERY / folder, public / folder, dirs_exist_ok=True)
+    # Tells crawlers what to skip. Optional, like the manifest below.
+    if (GALLERY / "robots.txt").is_file():
+        shutil.copy2(GALLERY / "robots.txt", public / "robots.txt")
     # What lets a phone install the site as an app. The site works without it.
     if (GALLERY / "manifest.webmanifest").is_file():
         shutil.copy2(GALLERY / "manifest.webmanifest", public / "manifest.webmanifest")
