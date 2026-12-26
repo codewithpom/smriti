@@ -5,10 +5,10 @@ import { storage, getJson } from '../../_shared/store.js';
 import { firebaseStorage, firebaseStorageConfigured } from '../../_shared/gcs.js';
 import { config, getVariable, setVariable, scanHold } from '../../_shared/github.js';
 
-const BACKENDS = ['kv', 'r2', 'firebase'];
+const BACKENDS = ['kv', 'r2', 'firebase', 'b2'];
 const MIGRATION_KEY = 'migration/kv-to-firebase/manifest.json';
 export const storageBinding = (env) => {
-  if (env.PHOTOS_BACKEND === 'firebase') return 'firebase';
+  if (env.PHOTOS_BACKEND === 'firebase' || env.PHOTOS_BACKEND === 'b2') return env.PHOTOS_BACKEND;
   return typeof env.PHOTOS?.getWithMetadata === 'function' ? 'kv' : env.PHOTOS ? 'r2' : null;
 };
 
@@ -60,6 +60,8 @@ export async function onRequestPost({ request, env }) {
   try { body = await request.json(); } catch { return errorResponse(400, 'invalid_json'); }
   if (!BACKENDS.includes(body?.backend)) return errorResponse(400, 'invalid_request');
   if (!config(env)) return errorResponse(501, 'not_configured');
+  // B2 is set up outside this page (bucket, keys, copy), so it can only be reselected once the site runs on it.
+  if (body.backend === 'b2' && storageBinding(env) !== 'b2') return errorResponse(409, 'migration_not_ready');
   if (body.backend === 'firebase' && !firebaseStorageConfigured(env)) return errorResponse(501, 'storage_not_configured');
   if (body.backend === 'firebase' && storageBinding(env) !== 'firebase') {
     let migration;
