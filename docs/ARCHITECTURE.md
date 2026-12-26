@@ -106,6 +106,7 @@ Set these from `gallery/live` with `wrangler secret put <NAME>`, once for each n
 | `SFU_APP_SECRET` | Realtime app secret | Same as above. |
 | `TURN_KEY_ID` | TURN key id | Voice uses STUN only. |
 | `TURN_KEY_TOKEN` | TURN key token | Voice uses STUN only. |
+| `YOUTUBE_API_KEY` | YouTube Data API v3 key | Listen together is off. |
 
 Cost: the voice server has a shared free allowance of 1,000 GB a month, then $0.05 per GB.
 

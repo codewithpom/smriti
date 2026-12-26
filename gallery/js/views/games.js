@@ -10,6 +10,7 @@ import { canFullscreen, closeSheets, enterFullscreen, keepAwake, leaveFullscreen
 import { openVoice } from '../voice.js';
 import { inLounge, joinLounge, lounge, loungeCard, voiceControls } from '../voice-lounge.js';
 import { onlineList } from '../online-list.js';
+import { leaveMusicForTable } from '../music.js';
 import { art, face, gameName, META, muteButton, TEAM_NAMES } from './game-history.js';
 
 const LOAD = {
@@ -93,7 +94,10 @@ const isTableHash = () => /^#\/games\/(?!history)[^/?]+/.test(location.hash);
 export function mount(host, ctx) {
   const id = ctx.parts[1];
   if (id === 'history') return history.mount(host, ctx);
-  if (id) return mountTable(host, ctx, id);
+  if (id) {
+    leaveMusicForTable();
+    return mountTable(host, ctx, id);
+  }
   return mountLobby(host, ctx);
 }
 

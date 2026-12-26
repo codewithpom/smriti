@@ -227,3 +227,30 @@ SFU API: base `https://rtc.live.cloudflare.com/v1/apps/<SFU_APP_ID>`, `Authoriza
 - The target's sockets get `{t:'voice.invite', from:{uid,pid,label}, table: <lobby entry>|null}`. Nothing is stored for the toast, so only people online get it.
 - The sender gets `{t:'voice.invited', n}` (people the invite reached).
 - One invite per sender and target per 30 s, one `voice.bring` per sender per 60 s -> `slow_down`. Unknown table, bad pid or own pid -> `bad_message`.
+
+# Listen together (YouTube)
+
+Server: `src/music.js`, used by Hub. Browser: `js/music.js`, `css/music.css`. Secret: `YOUTUBE_API_KEY`.
+Everyone plays the video in YouTube's own visible player; the Hub only keeps the position. No audio is fetched or relayed.
+
+State, sent to every listener whenever it changes (and to a socket right after `music.join`):
+`{t:'music', listeners:number, current:Track|null, at:number, pos:number, playing:boolean, queue:[Item]}`
+- `Track` = `{id, title, channel, duration (seconds), thumb, by}` with `id` the 11-character video id and `by` the pid (or label) who added it. `Item` = `Track` plus `key` (integer, unique in the queue).
+- `pos` is the position in seconds at server time `at` (ms). While `playing`, position now = `pos + (serverNow - at) / 1000`.
+- `hello` carries `music: {on: boolean, listeners}`; `on` is false without the secret, and every music message then gets `error music_off`.
+
+From the browser:
+- `{t:'music.time', t0}` -> `{t:'music.time', t0, at}` (clock offset; no join needed)
+- `{t:'music.join'}`, `{t:'music.leave'}`
+- `{t:'music.search', q}` (1-100 characters) -> `{t:'music.results', q, results:[Track without by]}`
+- `{t:'music.add', id}` or `{t:'music.add', url}` (youtube.com/watch, youtu.be, music.youtube.com, /shorts/). Starts at once when nothing is playing.
+- `{t:'music.play'}`, `{t:'music.pause'}`, `{t:'music.seek', pos}`, `{t:'music.skip', id}` (`id` = the current video, so two taps skip once), `{t:'music.remove', key}`
+- `{t:'music.ended', id}` (accepted only when the server position is within 5 s of the end)
+- `{t:'music.blocked', id}`: the player refused this video. Skipped for all once at least half the listeners report it.
+- `{t:'music.clear'}` (admin): stop and empty the queue.
+
+Rules: everything except `music.time/join/leave` needs a joined socket (`not_listening`). Chat-muted people may listen but not search, add or control (`muted`). Queue holds 30 (`queue_full`). A person may search 6 times and add 40 times a minute (`rate_limited`). Errors: `{t:'error', code, re}` with codes `music_off, not_listening, muted, not_admin, queue_full, rate_limited, not_playable, no_quota, busy, bad_message`.
+`not_playable`: not embeddable, not public, blocked in India, live, or a bad link. `no_quota`: today's searches are used up (pasting a link still works).
+
+Search: `search.list` with `part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&safeSearch=none&regionCode=IN&maxResults=15`, then `videos.list` `part=snippet,contentDetails,status` to drop anything `not_playable`. YouTube allows about 100 searches a day, so results are cached 7 days by lower-cased query. `add` checks with `videos.list` only, without the category limit.
+State and cache live in Hub SQLite so they survive hibernation. The queue advances by duration whenever it is next touched.

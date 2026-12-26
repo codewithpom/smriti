@@ -14,6 +14,7 @@ import { DEMO } from './config.js';
 import { renderLanding } from './landing.js';
 import { hub, playerName } from './live.js';
 import { lounge, mountLoungeBar, joinLounge } from './voice-lounge.js';
+import { mountMusicDock } from './music.js';
 import { enterFullscreen } from './games/shell.js';
 
 const SITE = 'RKMV Gallery';
@@ -254,6 +255,7 @@ function initLive() {
 let ducked = false;
 function initLounge() {
   mountLoungeBar();
+  mountMusicDock();
   lounge.onChange(() => {
     const talking = lounge.joined && lounge.voice.speaking.size > 0;
     if (talking === ducked) return;
