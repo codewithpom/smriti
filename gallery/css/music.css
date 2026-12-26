@@ -1,0 +1,189 @@
+/* Listen together: the card on the Chat page and the dock that holds YouTube's player.
+   Nothing may be drawn over the player, so other floating pieces move out of its way. */
+:root {
+  --music-h: 0px;
+}
+
+/* ---- the card ---- */
+.music-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+.music-card[hidden],
+.music-card [hidden],
+.music-dock[hidden],
+.music-dock [hidden] {
+  display: none;
+}
+.music-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.music-card-head h2 {
+  margin: 0;
+  font: 600 var(--fs-section)/1.3 var(--font-ui);
+}
+.music-card > .btn {
+  min-width: 88px;
+  min-height: var(--hit);
+}
+.music-body,
+.music-card > .music-note,
+.music-legal {
+  grid-column: 1 / -1;
+}
+.music-card > .music-note:empty {
+  display: none;
+}
+.music-legal {
+  margin: 0;
+}
+.music-note {
+  margin: 0;
+  color: var(--negative);
+}
+.music-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.music-body p,
+.music-head {
+  margin: 0;
+}
+.music-head {
+  font: 600 var(--fs-body)/1.3 var(--font-ui);
+}
+.music-search {
+  display: flex;
+  gap: 8px;
+}
+.music-search .input {
+  flex: 1;
+  min-width: 0;
+}
+.music-card .btn,
+.music-dock .btn {
+  min-height: var(--hit);
+}
+.music-list {
+  max-height: 40dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.music-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--rule);
+}
+.music-track img {
+  flex: none;
+  width: 72px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+}
+.music-track .btn {
+  flex: none;
+}
+.music-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.music-now {
+  overflow-wrap: anywhere;
+}
+.music-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.music-controls:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+/* ---- the dock: above the phone navigation and the voice bar ---- */
+.music-dock {
+  box-sizing: border-box;
+  position: fixed;
+  right: 8px;
+  bottom: calc(var(--nav-h) + var(--lounge-h) + 8px);
+  z-index: 41; /* above the phone menu sheet */
+  width: min(360px, calc(100% - 16px));
+  padding: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--control);
+  border-radius: var(--radius-card);
+}
+.music-dock:has(> .music-back:not([hidden])) {
+  width: auto;
+  padding: 4px;
+}
+.music-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+/* YouTube asks for a visible player of at least 200 by 200. */
+.music-player {
+  width: 100%;
+  min-width: 200px;
+  height: 202px;
+}
+.music-player iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.music-panel > .music-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body:has(.gp-lightbox) .music-dock {
+  z-index: 1001;
+}
+body:has(.gm-table) .music-dock {
+  display: none;
+}
+
+/* ---- making room ---- */
+body:has(.music-dock:not([hidden])) .main {
+  margin-bottom: var(--music-h);
+}
+body.in-music .menu-sheet {
+  padding-bottom: calc(var(--music-h) + var(--lounge-h) + var(--nav-h) + 16px);
+}
+body.in-music .toast {
+  top: 8px;
+  bottom: auto;
+}
+
+/* The card grows with the queue, so while listening the chat page scrolls instead of fitting the screen. */
+.chat:has(> .lounge-card):has(> .music-card.is-joined:not([hidden])) {
+  height: auto;
+}
+.chat:has(> .lounge-card):has(> .music-card.is-joined:not([hidden])) .chat-log {
+  flex: none;
+  height: 50dvh;
+}
