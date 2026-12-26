@@ -1,0 +1,4 @@
+# Only the sign-in page is meant for search. Photos are not disallowed here on purpose:
+# crawlers must be able to fetch them to see their "noindex" header (_headers).
+User-agent: *
+Disallow: /api/

@@ -269,7 +269,7 @@ function showGate(acc) {
     current?.inst?.unmount?.();
     current = null;
     renderLanding(view, { onSignIn: signIn });
-    document.title = `Sign in - ${SITE}`;
+    document.title = `${SITE} – private photo archive for a school batch`;
     $('#topbar-title').textContent = SITE;
     setNav('');
   } else if (acc.state === 'pending') {
