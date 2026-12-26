@@ -3,12 +3,14 @@
 // ?as= takes ua ub uc ud ue uf ug uh (students) or adm (an admin). Each browser tab keeps its own login.
 // Set FAKE_SFU=1 to switch the pretend voice server on (signalling only, no sound).
 // Set the four voice secrets of the Worker (SFU_APP_ID and so on) in the environment to try real voice.
+// Set YOUTUBE_API_KEY to try Listen together for real, or FAKE_YOUTUBE=1 for a pretend search over a few videos.
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { world } from '../tests/runtime.mjs';
 import { fakeCloudflare, VOICE_ENV } from '../tests/fake-cloudflare.mjs';
+import { fakeYouTube, YOUTUBE_ENV } from '../tests/fake-youtube.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const PORT = Number(process.argv[2]) || 8790;
@@ -26,8 +28,16 @@ USERS.adm = { uid: 'adm', pid: '', label: 'boss', admin: true };
 
 const { SFU_APP_ID, SFU_APP_SECRET, TURN_KEY_ID, TURN_KEY_TOKEN } = process.env;
 const realVoice = { SFU_APP_ID, SFU_APP_SECRET, TURN_KEY_ID, TURN_KEY_TOKEN };
-const fakeVoice = () => ({ ...VOICE_ENV, fetch: fakeCloudflare().fetch });
-const w = await world(process.env.FAKE_SFU ? fakeVoice() : SFU_APP_ID ? realVoice : {});
+const env = { ...(process.env.FAKE_SFU ? VOICE_ENV : SFU_APP_ID ? realVoice : {}) };
+const { YOUTUBE_API_KEY, FAKE_YOUTUBE } = process.env;
+if (YOUTUBE_API_KEY) env.YOUTUBE_API_KEY = YOUTUBE_API_KEY;
+else if (FAKE_YOUTUBE === '1') Object.assign(env, YOUTUBE_ENV);
+// Each pretend service answers only for its own host; everything else goes out as usual.
+const fakes = {};
+if (process.env.FAKE_SFU) fakes['rtc.live.cloudflare.com'] = fakeCloudflare().fetch;
+if (!YOUTUBE_API_KEY && FAKE_YOUTUBE === '1') fakes['www.googleapis.com'] = fakeYouTube().fetch;
+env.fetch = (url, init) => (fakes[new URL(url).host] ?? fetch)(url, init);
+const w = await world(env);
 const sockets = new Map(); // id -> {conn, res, sent}
 let nextSocket = 1;
 

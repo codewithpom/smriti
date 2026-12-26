@@ -2,6 +2,7 @@
 import { hub, personOf, playerName, confirmButton } from '../live.js';
 import { el, avatar } from '../util.js';
 import { loungeCard } from '../voice-lounge.js';
+import { musicCard } from '../music.js';
 import { onlineList, inviteToVoice } from '../online-list.js';
 
 const MAX_LENGTH = 500;
@@ -41,6 +42,7 @@ export function mount(host) {
   host.append(el('div', { class: 'chat' },
     el('h1', { text: 'Chat' }),
     loungeCard(),
+    musicCard(),
     online,
     el('div', { class: 'live-notice' }, notice, retry),
     room, announce));
@@ -195,7 +197,8 @@ export function mount(host) {
     }),
     hub.on('reports', renderReports),
     hub.on('error', (msg) => {
-      if (!ERRORS[msg.code]) return;
+      // "Listen together" shares these codes and shows its own.
+      if (!ERRORS[msg.code] || String(msg.re || '').startsWith('music.')) return;
       error.textContent = ERRORS[msg.code];
       if (!input.value && sent) input.value = sent;
       sent = '';

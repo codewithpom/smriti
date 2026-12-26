@@ -1,5 +1,6 @@
 // The one shared object: chat, coins, the lobby, invites and the leaderboard. Contract: ../CONTRACT.md
 import { GAMES } from './games/index.js';
+import { createMusicRoom } from './music.js';
 import { createVoiceRoom } from './voice-room.js';
 
 const REWARD = { review: 5, upload: 20, win: 25, draw: 10 };
@@ -150,6 +151,14 @@ export class Hub {
       maySpeak: (user) => !this.isMuted(user.uid),
       startMuted: true,
     });
+    // Listen together: the queue and position are kept, the listeners live in the socket attachments.
+    this.music = createMusicRoom({
+      env,
+      sql: (query, ...bindings) => this.sql(query, ...bindings),
+      sockets: () => this.sockets(),
+      send,
+      isMuted: (uid) => this.isMuted(uid),
+    });
     // Last voice invite times, in memory only.
     this.voiceSent = new Map();
     autoPong(ctx);
@@ -250,6 +259,7 @@ export class Hub {
       invites,
       online: this.online(),
       voice: { on: Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET), peers: this.voiceRoom.peers() },
+      music: this.music.hello(),
     };
     if (user.admin) hello.reports = this.reports();
     return hello;
@@ -338,7 +348,9 @@ export class Hub {
       case 'voice.silence': return this.moderateVoice(user, input);
       case 'voice.invite': return this.voiceInvite(ws, user, input);
       case 'voice.bring': return this.voiceBring(ws, user, input);
-      default: return this.voiceRoom.owns(input.t) ? this.voiceRoom.handle(ws, user, input) : 'bad_message';
+      default:
+        if (this.music.owns(input.t)) return this.music.handle(ws, user, input);
+        return this.voiceRoom.owns(input.t) ? this.voiceRoom.handle(ws, user, input) : 'bad_message';
     }
   }
 
@@ -355,6 +367,7 @@ export class Hub {
     if (user && !user.gone) {
       ws.serializeAttachment({ ...user, gone: true });
       if (user.pid && !this.online().includes(user.pid)) this.broadcastOnline(ws);
+      this.music.left(ws);
     }
     await leaving;
   }
