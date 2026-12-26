@@ -11,7 +11,7 @@ on:
       reembed: { description: "Re-embed originals (R2 or Firebase Storage)", type: boolean, default: false }
       rematch: { description: "Match all faces again after adding reference portraits", type: boolean, default: false }
       eval: { description: "Run match evaluation", type: boolean, default: false }
-      migrate_from: { description: "Migrate from a backend", type: choice, options: ["", kv, r2, firebase], default: "" }
+      migrate_from: { description: "Migrate from a backend", type: choice, options: ["", kv, r2, firebase, b2], default: "" }
       verbose: { description: "Print pipeline stdout", type: boolean, default: false }
       deploy_only: { description: "Deploy site and Functions without scanning", type: boolean, default: false }
   schedule:
@@ -105,6 +105,14 @@ jobs:
       RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_B2_TYPE: s3
+      RCLONE_CONFIG_B2_PROVIDER: Other
+      RCLONE_CONFIG_B2_ENDPOINT: https://${{ vars.B2_ENDPOINT }}
+      RCLONE_CONFIG_B2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_B2_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      RCLONE_CONFIG_B2_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_BUCKET: ${{ vars.B2_BUCKET }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
       IMG_KEY: ${{ secrets.IMG_KEY }}
       # Set the DESCRIBE_PHOTOS variable to 'false' to scan without describing new photos.
       DESCRIBE_PHOTOS: ${{ vars.DESCRIBE_PHOTOS || 'true' }}
@@ -135,7 +143,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with: { path: ~/.cache/smriti-img, key: "smriti-img-${{ github.run_id }}", restore-keys: smriti-img- }
       - name: Install rclone
-        if: ${{ env.STORAGE_BACKEND == 'r2' || inputs.migrate_from == 'r2' }}
+        if: ${{ env.STORAGE_BACKEND == 'r2' || env.STORAGE_BACKEND == 'b2' || inputs.migrate_from == 'r2' || inputs.migrate_from == 'b2' }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
       - name: Materialize Google service account credentials
         if: ${{ env.STORAGE_BACKEND == 'firebase' || inputs.migrate_from == 'firebase' }}

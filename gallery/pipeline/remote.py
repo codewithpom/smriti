@@ -153,6 +153,7 @@ class LocalRemote(Remote):
 
 class R2Remote(Remote):
     backend = "r2"
+    name = "r2"   # the rclone remote, configured by RCLONE_CONFIG_<NAME>_* variables
 
     def __init__(self, bucket, run=subprocess.run):
         super().__init__()
@@ -165,7 +166,7 @@ class R2Remote(Remote):
         return result.stdout or b""
 
     def _remote(self, key=""):
-        return f"r2:{self.bucket}" + (f"/{key.lstrip('/')}" if key else "")
+        return f"{self.name}:{self.bucket}" + (f"/{key.lstrip('/')}" if key else "")
 
     def ls(self, prefix=""):
         self.stats["lists"] += 1
@@ -205,6 +206,13 @@ class R2Remote(Remote):
     def push_dir(self, src, prefix, only_changed=True):
         self._call(["copy", str(src), self._remote(prefix)])
         return sum(1 for p in Path(src).rglob("*") if p.is_file())
+
+
+class B2Remote(R2Remote):
+    """Backblaze B2 over its S3-compatible API, through rclone like R2."""
+
+    backend = "b2"
+    name = "b2"
 
 
 class FirebaseStorageRemote(Remote):
@@ -546,6 +554,10 @@ def open_remote(env=os.environ):
         if not env.get("R2_BUCKET"):
             raise SystemExit("missing setting: R2_BUCKET")
         return R2Remote(env["R2_BUCKET"])
+    if backend == "b2":
+        if not env.get("B2_BUCKET"):
+            raise SystemExit("missing setting: B2_BUCKET")
+        return B2Remote(env["B2_BUCKET"])
     if backend == "firebase":
         names = ("FIREBASE_STORAGE_BUCKET", "GOOGLE_APPLICATION_CREDENTIALS")
         missing = [name for name in names if not env.get(name)]
@@ -647,7 +659,7 @@ def main(argv=None):
     p = sub.add_parser("seed")
     p.add_argument("--data", required=True); p.add_argument("--site"); p.add_argument("--people"); p.add_argument("--originals")
     p = sub.add_parser("migrate")
-    p.add_argument("--from", dest="source", choices=("kv", "r2", "local"), required=True); p.add_argument("--to", dest="target", choices=("kv", "r2", "local"), required=True)
+    p.add_argument("--from", dest="source", choices=("kv", "r2", "b2", "local"), required=True); p.add_argument("--to", dest="target", choices=("kv", "r2", "b2", "local"), required=True)
     p.add_argument("--from-local-dir"); p.add_argument("--to-local-dir")
     sub.add_parser("usage")
     args = parser.parse_args(argv)

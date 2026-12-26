@@ -164,6 +164,11 @@ class RemoteTests(unittest.TestCase):
         fresh = Budget(kv, today=lambda: "2026-01-02")
         self.assertEqual(fresh.state, {"date": "2026-01-02", "writes": 0, "deletes": 0, "lists": 0})
 
+    def test_b2_uses_its_own_rclone_remote(self):
+        remote = open_remote({"STORAGE_BACKEND": "b2", "B2_BUCKET": "bucket"})
+        self.assertEqual(remote.backend, "b2")
+        self.assertEqual(remote._remote("img/a"), "b2:bucket/img/a")
+
     def test_r2_commands(self):
         seen = []
         def run(argv, **kwargs):

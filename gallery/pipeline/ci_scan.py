@@ -443,9 +443,10 @@ def pages_config(env, web_files=""):
         raise SystemExit("missing or invalid setting: SCAN_HOLD")
     if values["UPLOAD_HOLD"] not in ("true", "false"):
         raise SystemExit("missing or invalid setting: UPLOAD_HOLD")
-    if values["PHOTOS_BACKEND"] not in ("kv", "r2", "firebase"):
+    if values["PHOTOS_BACKEND"] not in ("kv", "r2", "firebase", "b2"):
         raise SystemExit("missing or invalid setting: PHOTOS_BACKEND")
-    store_name = {"kv": "CF_KV_NAMESPACE_ID", "r2": "R2_BUCKET", "firebase": "FIREBASE_STORAGE_BUCKET"}[values["PHOTOS_BACKEND"]]
+    store_name = {"kv": "CF_KV_NAMESPACE_ID", "r2": "R2_BUCKET", "firebase": "FIREBASE_STORAGE_BUCKET",
+                  "b2": "B2_BUCKET"}[values["PHOTOS_BACKEND"]]
     values["STORE"] = env.get(store_name, "")
     if not values["STORE"]:
         raise SystemExit("missing or invalid setting: " + store_name)
@@ -466,6 +467,11 @@ def pages_config(env, web_files=""):
              f'UPLOAD_HOLD = "{values["UPLOAD_HOLD"]}"']
     if values["FIREBASE_STORAGE_BUCKET"]:
         lines.append(f'FIREBASE_STORAGE_BUCKET = "{values["FIREBASE_STORAGE_BUCKET"]}"')
+    if values["PHOTOS_BACKEND"] == "b2":
+        endpoint = env.get("B2_ENDPOINT", "")
+        if not safe.match(endpoint):
+            raise SystemExit("missing or invalid setting: B2_ENDPOINT")
+        lines.extend([f'B2_BUCKET = "{store}"', f'B2_ENDPOINT = "{endpoint}"'])
     if web_files:
         lines.append(f'WEB_FILES = "{web_files}"')
     lines.extend(["", "[ai]", 'binding = "AI"'])   # search by meaning (functions/api/meaning.js)
@@ -756,7 +762,7 @@ def main(argv=None):
     parser.add_argument("--reembed", action="store_true")
     parser.add_argument("--rematch", action="store_true")
     parser.add_argument("--eval", action="store_true")
-    parser.add_argument("--migrate-from", choices=("kv", "r2", "firebase"))
+    parser.add_argument("--migrate-from", choices=("kv", "r2", "firebase", "b2"))
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--backfill-hashes")
     parser.add_argument("--publish-dir")
