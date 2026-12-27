@@ -93,7 +93,6 @@ function nextSeat(state, from) {
 function endTurn(state, seat) {
   state.current = nextSeat(state, seat);
   state.drawn = false;
-  state.drawnIndex = -1;
   state.called = null;
 }
 
@@ -114,19 +113,12 @@ function fits(state, seat, index) {
   return card.c === state.color || card.v === top.v;
 }
 
-// A playable drawn card must be the one played; an unplayable one frees the rest of the hand.
-function canPlay(state, seat, index) {
-  if (!fits(state, seat, index)) return false;
-  const mustPlayDrawn = state.drawn && state.drawnIndex >= 0 && fits(state, seat, state.drawnIndex);
-  return !mustPlayDrawn || index === state.drawnIndex;
-}
-
 function legal(input, seat) {
   const state = withDefaults(input);
   if (!turn(state).includes(seat)) return [];
   const moves = [];
   state.hands[seat].forEach((card, play) => {
-    if (!canPlay(state, seat, play)) return;
+    if (!fits(state, seat, play)) return;
     if (card.c === 'w') {
       for (const color of COLOURS) moves.push({ play, color });
     } else {
@@ -153,7 +145,6 @@ function winRound(state, seat, rng, events) {
   state.dir = 1;
   state.current = seat;
   state.drawn = false;
-  state.drawnIndex = -1;
   state.called = null;
 }
 
@@ -245,7 +236,6 @@ function takeTurn(state, seat, action, rng, events) {
       endTurn(state, seat);
     } else {
       state.drawn = true;
-      state.drawnIndex = got ? state.hands[seat].length - 1 : -1;
     }
   } else if (action.pass === true) {
     if (!state.drawn) illegal();
@@ -255,7 +245,7 @@ function takeTurn(state, seat, action, rng, events) {
   } else {
     const index = action.play;
     if (!Number.isInteger(index) || index < 0 || index >= state.hands[seat].length) illegal();
-    if (!canPlay(state, seat, index)) illegal();
+    if (!fits(state, seat, index)) illegal();
     if (state.hands[seat][index].c === 'w' && !COLOURS.includes(action.color)) illegal();
     playCard(state, seat, index, action.color, rng, events);
   }
@@ -316,7 +306,6 @@ export default {
       dir: 1,
       current: 0,
       drawn: false,
-      drawnIndex: -1,
       called: null,
       exposed: null,
       pending: 0,

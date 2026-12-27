@@ -201,12 +201,11 @@ test('after a drawn card that cannot be played, any older playable card may go, 
   assert.deepEqual([sizes(s)[0], uno.view(s, null).current], [1, 1]);
 });
 
-test('after a drawn card that can be played, only that card or a pass is legal', () => {
+test('after a drawn card that can be played, older playable cards may still go', () => {
   let s = table([['r2'], ['g1', 'g2']], { top: 'r7', current: 0, deck: [card('r4')] });
   s = go(s, 0, { draw: true }).state;
-  assert.deepEqual(uno.legal(s, 0), [{ play: 1 }, { pass: true }]);
-  assert.throws(() => go(s, 0, { play: 0 }), /illegal/);
-  s = go(s, 0, { play: 1 }).state;
+  assert.deepEqual(uno.legal(s, 0), [{ play: 0 }, { play: 1 }, { pass: true }]);
+  s = go(s, 0, { play: 0 }).state;
   assert.deepEqual([sizes(s)[0], uno.view(s, null).current], [1, 1]);
 });
 

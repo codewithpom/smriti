@@ -158,9 +158,7 @@ export class Table {
       } else {
         return bad();
       }
-      // The drawn card is remembered by its position, which an edit can move.
       state.drawn = false;
-      state.drawnIndex = -1;
       await this.save();
       this.broadcast();
     }
