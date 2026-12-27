@@ -166,8 +166,8 @@ class MatchTest(Base):
         refs = {"known": [1, 0, 0, 0], HIDDEN: [0, 1, 0, 0]}
         queries = [[self.vec(.1, .9)],      # clearly the hidden person
                    [self.vec(.1, .35)],     # only a candidate for them
-                   [self.vec(.5, .48)],     # known is high; the margin would fail with the hidden reference counted
-                   [self.vec(.45, .7)],     # known is high on its own, so it stays
+                   [self.vec(.6, .58)],     # known is high; the margin would fail with the hidden reference counted
+                   [self.vec(.6, .7)],      # known is high on its own, so it stays
                    [self.vec(.3, .8)],      # known is only a candidate, hidden is high
                    [self.vec(.1, .9), self.vec(.1, .8)]]   # one person, once per photo
         out = self.run_match(refs, queries, hidden=[HIDDEN])
@@ -186,6 +186,18 @@ class MatchTest(Base):
         out = self.run_match({"known": [1, 0, 0, 0], HIDDEN: [0, 1, 0, 0]}, [[self.vec(.1, .95)], [self.vec(.1, .95)]],
                              hidden=[HIDDEN], fixed={"p0:0": "known", "p1:0": "none"})
         self.assertEqual([(f["person"], f["status"]) for fs in out.values() for f in fs], [("known", "confirmed"), (None, "rejected")])
+
+
+    def test_names_from_before_the_stricter_rules_stay_and_new_photos_are_strict(self):
+        refs = {"known": [1, 0, 0, 0], "other": [0, 1, 0, 0]}
+        weak = [self.vec(.5, .1)]      # over the old floor, under the new one
+        write(self.data / "faces.json", {"p0": [{"bbox": [0, 0, .1, .1], "person": "known", "score": .5, "status": "high"}]})
+        for _ in range(2):             # the second run reads the saved names, not its own output
+            out = self.run_match(refs, [weak, weak])
+            self.assertEqual([(f["person"], f["status"]) for fs in out.values() for f in fs],
+                             [("known", "high"), (None, "candidate")])
+        self.assertEqual(self.run_match(refs, [weak], fixed={"p0:0": "none"})["p0"][0]["status"], "rejected")
+        self.assertIsNone(self.run_match({"other": refs["other"]}, [weak])["p0"][0]["person"])   # no longer in the bank
 
 
 class BuildTest(Base):

@@ -62,17 +62,17 @@ class ClusterTest(unittest.TestCase):
     def test_prototype_bank_and_thresholds(self):
         emb = faces.unit(np.array([[1, .2, 0], [1, -.1, 0], [0, 1, 0], [0, 0, 1]], dtype=float))
         raw = [{"photo": f"synthetic-{i}", "faces": [{"e": i, "px": 80, "q": q}]}
-               for i, q in enumerate((.8, .4, .1, .9))]
+               for i, q in enumerate((.8, .6, .1, .9))]
         fixes = {f"synthetic-{i}:0": pid for i, pid in enumerate(("alpha", "alpha", "alpha", "beta"))}
         bank, ids = faces.prototype_bank(raw, emb, [emb[3]], ["beta"], fixes)
-        self.assertEqual(len(bank), 6)  # portrait + all four confirmations + one core prototype
-        self.assertEqual(list(ids), ["beta", "alpha", "alpha", "alpha", "beta", "alpha"])
-        np.testing.assert_allclose(bank[-1], faces.unit((emb[0] * .8 + emb[1] * .4) / 1.2))
+        self.assertEqual(len(bank), 5)  # portrait + three clean confirmations + one core prototype
+        self.assertEqual(list(ids), ["beta", "alpha", "alpha", "beta", "alpha"])
+        np.testing.assert_allclose(bank[-1], faces.unit((emb[0] * .8 + emb[1] * .6) / 1.4), rtol=1e-6)
         # The prototype only changes the bank; quality can only RAISE the high cutoff.
         self.assertEqual(faces.decide([("alpha", faces.T_HIGH - .01)], 80)[2], "candidate")
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            query = np.array([.46, np.sqrt(1 - .46 ** 2), 0])
+            query = np.array([.56, np.sqrt(1 - .56 ** 2), 0])
             rows = [{"photo": f"synthetic-{i}", "faces": [
                 {"e": i, "px": 80, "q": q, "bbox": [.1, .1, .2, .2]}]}
                 for i, q in enumerate((.8, .1))]
