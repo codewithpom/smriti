@@ -144,7 +144,7 @@ def backup(remote, drive, stamp=None, keep=8, seed=None):
                 previous = _index(drive, done[-1], temp)
             except (BackupError, KeyError, ValueError):
                 print("the last backup cannot be opened; taking everything again")
-        if len(inventory) < len(previous) // 2:
+        if len(inventory) * 2 < len(previous):
             raise BackupError("storage lists far fewer files than the last backup; nothing was changed")
         copy = None if done else _unpack_full_copy(seed, temp)
         downloaded = 0
