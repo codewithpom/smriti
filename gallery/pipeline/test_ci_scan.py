@@ -412,6 +412,16 @@ class ScanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_scan.media_projects({"MEDIA_PROJECTS": "a,a"})
 
+    def test_a_deploy_can_read_from_a_restored_backup(self):
+        import ci_scan
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(SystemExit):
+                ci_scan.publish_source({"PUBLISH_FROM": td, "STORAGE_BACKEND": "b2"})
+            (Path(td) / "data").mkdir()
+            (Path(td) / "data" / "photos.json").write_text("[]")
+            source = ci_scan.publish_source({"PUBLISH_FROM": td, "STORAGE_BACKEND": "b2"})
+            self.assertEqual(source.backend, "local")
+
     def test_packed_recovery_images_and_portraits(self):
         baseline = self.root / "baseline"
         baseline.mkdir()
