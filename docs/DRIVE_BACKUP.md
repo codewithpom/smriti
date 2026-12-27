@@ -15,7 +15,9 @@ them to `Smriti backups (storage)`:
 The newest 8 snaps are kept with every pack they need. When a file is deleted from the storage, the
 pack that held it is rewritten without it (from the Drive copy, not the storage), so the deleted file
 is gone from the backups after 8 more runs. So Drive holds about one copy of the data plus 8 weeks of
-changes, and a quiet week downloads nothing from the storage.
+changes, and a quiet week downloads nothing from the storage. The first run reuses the newest full copy
+in `Smriti backups`. A run stops without changing anything if the storage suddenly lists under half the
+files of the last backup.
 
 `gallery/pipeline/drive_backup.py` makes a full copy of any folder, for photos that are only on a PC
 (below). Full copies of the storage made before the incremental backup stay in `Smriti backups`; open
