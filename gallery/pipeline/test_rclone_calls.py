@@ -133,6 +133,8 @@ class RcloneCallsTest(unittest.TestCase):
         self.assertEqual(self.remote.get("data/people.json"), b"[]")
         self.assertLessEqual(len(self.billed()), 2)
         self.assertIsNone(self.remote.get("data/nothing.json"))
+        FakeS3.objects["data/empty.json"] = b""
+        self.assertEqual(self.remote.get("data/empty.json"), b"")
 
 
 if __name__ == "__main__":

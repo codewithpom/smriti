@@ -227,6 +227,9 @@ class R2Remote(Remote):
             if not self.ls(key):
                 return None   # missing key, same contract as KV and local
             raise
+        # rclone 1.60 reads a missing key as an empty directory: nothing printed, and no error.
+        if not data and not self.ls(key):
+            return None
         self.stats["bytes_out"] += len(data)
         return data
 
