@@ -469,6 +469,37 @@ def cluster_pool(emb_matrix, q, photo_ids, method):
     return labels.tolist()
 
 
+def kept_names():
+    """Automatic names shown before the stricter rules, {face key: [person, score]}.
+
+    Written once, from the faces.json of the last run without it, and never rebuilt.
+    """
+    path = DATA / "kept_names.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    old = DATA / "faces.json"
+    before = json.loads(old.read_text(encoding="utf-8")) if old.exists() else {}
+    kept = {auto_people.face_key(photo, r["bbox"]): [r["person"], r["score"]]
+            for photo, rows in before.items() for r in rows if r["status"] == "high" and r["person"]}
+    atomic_write(path, json.dumps(kept))
+    return kept
+
+
+def restore_kept(photo, res, kept, aliases, allowed):
+    """Put a photo's earlier names back; a correction, or someone who left, still wins."""
+    taken = {r["person"] for r in res if r["status"] == "confirmed"}
+    for r in res:
+        person, score = kept.get(auto_people.face_key(photo, r["bbox"]), (None, 0))
+        person = aliases.get(person, person)
+        if person not in allowed or person in taken or r["status"] in ("confirmed", "rejected", *UNKNOWN):
+            continue
+        for other in res:
+            if other is not r and other["status"] == "high" and other["person"] == person:
+                other.update(person=None, status="candidate")
+        r.update(person=person, score=score, status="high")
+        taken.add(person)
+
+
 def match():
     raw = json.loads((DATA / "faces_raw.json").read_text(encoding="utf-8"))
     emb = np.load(DATA / "face_emb.npy")
@@ -479,6 +510,7 @@ def match():
     face_fix = corr.get("faces", {})   # "photoid:index" -> person id | "none"
 
     aliases_path = DATA / "aliases.json"
+    aliases = {}
     if aliases_path.exists():
         aliases = json.loads(aliases_path.read_text(encoding="utf-8"))
         ref_ids = [aliases.get(pid, pid) for pid in ref_ids]
@@ -489,6 +521,8 @@ def match():
     bank_e, bank_p = prototype_bank(raw, emb, ref_emb, ref_ids, face_fix, meta)
     hidden = {pid for pid, person in meta.items() if person.get("hidden")}
 
+    kept = kept_names()
+    allowed = set(bank_p.tolist()) | {pid for pid, person in meta.items() if not person.get("left")}
     out = {}
     by_face = {(row["photo"], i): f for row in raw for i, f in enumerate(row["faces"])}
     for row in raw:
@@ -539,6 +573,7 @@ def match():
         checked = batch_vote.apply_rules([{**r, **size} for r, size in zip(res, sizes)], meta)
         for r, _ in best.values():
             r.update(person=checked[r["i"]]["person"], status=checked[r["i"]]["status"])
+        restore_kept(row["photo"], res, kept, aliases, allowed)
         out[row["photo"]] = res
 
     # cluster every face that has no name yet, so one answer can name a whole cluster

@@ -188,6 +188,18 @@ class MatchTest(Base):
         self.assertEqual([(f["person"], f["status"]) for fs in out.values() for f in fs], [("known", "confirmed"), (None, "rejected")])
 
 
+    def test_names_from_before_the_stricter_rules_stay_and_new_photos_are_strict(self):
+        refs = {"known": [1, 0, 0, 0], "other": [0, 1, 0, 0]}
+        weak = [self.vec(.5, .1)]      # over the old floor, under the new one
+        write(self.data / "faces.json", {"p0": [{"bbox": [0, 0, .1, .1], "person": "known", "score": .5, "status": "high"}]})
+        for _ in range(2):             # the second run reads the saved names, not its own output
+            out = self.run_match(refs, [weak, weak])
+            self.assertEqual([(f["person"], f["status"]) for fs in out.values() for f in fs],
+                             [("known", "high"), (None, "candidate")])
+        self.assertEqual(self.run_match(refs, [weak], fixed={"p0:0": "none"})["p0"][0]["status"], "rejected")
+        self.assertIsNone(self.run_match({"other": refs["other"]}, [weak])["p0"][0]["person"])   # no longer in the bank
+
+
 class BuildTest(Base):
     def face(self, i, pid=None, status="unknown", cands=(), cluster=None):
         return {"i": i, "bbox": [i / 10, .1, .05, .05], "person": pid, "status": status, "score": .9 if pid else .3,
