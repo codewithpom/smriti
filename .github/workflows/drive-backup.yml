@@ -84,11 +84,9 @@ jobs:
           trap 'rm -rf "$GOOGLE_APPLICATION_CREDENTIALS" "$RUNNER_TEMP/copy"' EXIT
           printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
           case "$ACTION" in
-            backup)
-              python storage_copy.py pull "$RUNNER_TEMP/copy"
-              python drive_backup.py backup "$RUNNER_TEMP/copy" ;;
-            verify) python drive_backup.py verify ;;
+            backup) python storage_backup.py backup ;;
+            verify) python storage_backup.py verify ;;
             restore)
-              python drive_backup.py restore "$RUNNER_TEMP/copy"
+              python storage_backup.py restore "$RUNNER_TEMP/copy"
               python storage_copy.py push "$RUNNER_TEMP/copy" ;;
           esac
