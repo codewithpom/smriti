@@ -101,23 +101,27 @@ def _check(folder, keys, inventory):
             raise BackupError("some files were read wrongly")
 
 
-def _same(path, size, checksum):
-    """True only when this file is surely the one in storage."""
-    return (bool(checksum) and path.is_file() and path.stat().st_size == size
-            and hashlib.md5(path.read_bytes()).hexdigest() == checksum)
+def _same(path, size, checksum, copied_on):
+    """True only when this file of a full copy made on copied_on is surely the one in storage."""
+    if not checksum or not path.is_file() or path.stat().st_size != size:
+        return False
+    if checksum.startswith("at:"):   # uploaded before the day of the copy, so the copy has this version
+        return checksum[3:13] < copied_on
+    return hashlib.md5(path.read_bytes()).hexdigest() == checksum
 
 
 def _unpack_full_copy(seed, temp):
     """The newest full copy made by drive_backup.py, so the first run need not download it from storage."""
-    if seed is None or not drive_backup.complete(seed):
-        return None
+    done = drive_backup.complete(seed) if seed is not None else []
+    if not done:
+        return None, ""
     out = Path(temp) / "seed"
     try:
-        drive_backup.restore(seed, out)
+        drive_backup.restore(seed, out, done[-1])
     except (BackupError, DriveError, OSError):
         print("the earlier full backup cannot be opened; downloading from storage instead")
-        return None
-    return out
+        return None, ""
+    return out, done[-1].removeprefix("smriti-")
 
 
 def backup(remote, drive, stamp=None, keep=8, seed=None):
@@ -146,7 +150,7 @@ def backup(remote, drive, stamp=None, keep=8, seed=None):
                 print("the last backup cannot be opened; taking everything again")
         if len(inventory) * 2 < len(previous):
             raise BackupError("storage lists far fewer files than the last backup; nothing was changed")
-        copy = None if done else _unpack_full_copy(seed, temp)
+        copy, copied_on = (None, "") if done else _unpack_full_copy(seed, temp)
         downloaded = 0
         finished = {f for f in drive.folders() if f.startswith("pack-") and MARKER in drive.list(f)}
         previous = {key: row for key, row in previous.items() if row[2] in finished}
@@ -164,7 +168,7 @@ def backup(remote, drive, stamp=None, keep=8, seed=None):
             data.mkdir()
             wanted = []
             for key in (k for k in keys if k in changed):
-                if copy and _same(copy / key, *inventory[key]):
+                if copy and _same(copy / key, *inventory[key], copied_on):
                     (data / key).parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(copy / key, data / key)
                 else:

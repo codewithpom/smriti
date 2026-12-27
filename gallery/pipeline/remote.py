@@ -220,10 +220,11 @@ class R2Remote(Remote):
         return next((row["Size"] for row in rows if row["Path"] == name), None)
 
     def inventory(self):
-        # One listing call per 1000 files. Unlike ls(), a failure here raises: a backup must not see "nothing".
-        rows = json.loads(self._call(["lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype", "--fast-list",
-                                      "--hash", "--hash-type", "md5", self._remote()]).decode() or "[]")
-        return {row["Path"]: (row["Size"], (row.get("Hashes") or {}).get("md5") or None) for row in rows}
+        # Size and upload time come with the listing. A checksum would not: a file uploaded in parts (rcat does
+        # that above 100 KB) has none there, and asking for it is one billed call per file.
+        rows = json.loads(self._call(["lsjson", "-R", "--files-only", "--no-mimetype", "--fast-list",
+                                      self._remote()]).decode() or "[]")
+        return {row["Path"]: (row["Size"], "at:" + row["ModTime"]) for row in rows}
 
     def fetch(self, keys, dest):
         # A filtered copy lists once and downloads each file once. --files-from would look every file up first.
@@ -232,7 +233,8 @@ class R2Remote(Remote):
         with tempfile.TemporaryDirectory() as temp:
             wanted = Path(temp) / "wanted.txt"
             wanted.write_text("".join(_filter_line(key) for key in keys), encoding="utf-8")
-            self._call(["copy", self._remote(), str(dest), "--include-from", str(wanted), "--fast-list"])
+            self._call(["copy", self._remote(), str(dest), "--include-from", str(wanted), "--fast-list",
+                        "--ignore-checksum"])
         self.stats["reads"] += len(keys)
 
     def get(self, key):
@@ -264,7 +266,7 @@ class R2Remote(Remote):
 
     def pull_dir(self, prefix, dest):
         Path(dest).mkdir(parents=True, exist_ok=True)
-        self._call(["copy", self._remote(prefix), str(dest)])
+        self._call(["copy", self._remote(prefix), str(dest), "--ignore-checksum"])
         return len(self.ls(prefix))
 
     def push_dir(self, src, prefix, only_changed=True):

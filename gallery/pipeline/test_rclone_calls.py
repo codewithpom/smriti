@@ -16,6 +16,11 @@ from remote import B2Remote
 WHEN = "Sat, 26 Dec 2026 10:00:00 GMT"
 
 
+def _etag(key, data):
+    """A file uploaded in parts has an ETag that is not its checksum."""
+    return f'"{hashlib.md5(data).hexdigest()}{"-2" if "parts" in key else ""}"'
+
+
 class FakeS3(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     objects, calls, refuse = {}, [], False
@@ -46,7 +51,7 @@ class FakeS3(BaseHTTPRequestHandler):
         data = self.objects.get(key)
         if data is None:
             return self._send(404, head=head)
-        self._send(200, data, [("ETag", f'"{hashlib.md5(data).hexdigest()}"'), ("Last-Modified", WHEN),
+        self._send(200, data, [("ETag", _etag(key, data)), ("Last-Modified", WHEN),
                                ("Content-Type", "application/octet-stream")], head)
 
     def _list(self, query):
@@ -62,7 +67,7 @@ class FakeS3(BaseHTTPRequestHandler):
                 folders.add(prefix + rest.split(delimiter)[0] + delimiter)
                 continue
             rows.append(f"<Contents><Key>{escape(key)}</Key><LastModified>2026-12-26T10:00:00.000Z</LastModified>"
-                        f'<ETag>"{hashlib.md5(data).hexdigest()}"</ETag><Size>{len(data)}</Size></Contents>')
+                        f'<ETag>{_etag(key, data)}</ETag><Size>{len(data)}</Size></Contents>')
         rows += [f"<CommonPrefixes><Prefix>{escape(f)}</Prefix></CommonPrefixes>" for f in sorted(folders)]
         body = ('<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>bucket</Name>'
                 f"<IsTruncated>false</IsTruncated>{''.join(rows)}</ListBucketResult>").encode()
@@ -87,6 +92,7 @@ class RcloneCallsTest(unittest.TestCase):
     def setUp(self):
         FakeS3.objects = {f"img/{n}.jpg": bytes([n]) * 100 for n in range(20)}
         FakeS3.objects.update({"data/people.json": b"[]", "img/odd [1] {x}.jpg": b"odd"})
+        FakeS3.objects["img/parts.jpg"] = b"big" * 100
         FakeS3.calls = []
         FakeS3.refuse = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeS3)
@@ -110,21 +116,22 @@ class RcloneCallsTest(unittest.TestCase):
         return [c for c in FakeS3.calls if c.startswith("B ")]
 
     def test_listing_asks_nothing_about_each_file(self):
-        self.assertEqual(len(self.remote.ls("img/")), 21)
+        self.assertEqual(len(self.remote.ls("img/")), 22)
         inventory = self.remote.inventory()
-        self.assertEqual(inventory["img/1.jpg"], (100, hashlib.md5(bytes([1]) * 100).hexdigest()))
+        self.assertEqual(inventory["img/parts.jpg"][0], 300)
+        self.assertTrue(inventory["img/parts.jpg"][1].startswith("at:2026-12-26T"))
         self.assertEqual(self.billed(), [])
 
     def test_fetch_downloads_each_file_once(self):
-        keys = ["img/1.jpg", "img/odd [1] {x}.jpg", "data/people.json"]
+        keys = ["img/1.jpg", "img/odd [1] {x}.jpg", "data/people.json", "img/parts.jpg"]
         self.remote.fetch(keys, self.tmp.name)
         got = sorted(p.relative_to(self.tmp.name).as_posix() for p in Path(self.tmp.name).rglob("*") if p.is_file())
         self.assertEqual(got, sorted(keys))
         self.assertEqual(sorted(self.billed()), sorted(f"B GET {key}" for key in keys))
 
     def test_a_whole_folder_download_is_one_call_per_file(self):
-        self.assertEqual(self.remote.pull_dir("img/", self.tmp.name), 21)
-        self.assertEqual(len(self.billed()), 21)
+        self.assertEqual(self.remote.pull_dir("img/", self.tmp.name), 22)
+        self.assertEqual(len(self.billed()), 22)
 
     def test_an_upload_is_not_read_back(self):
         self.remote.put("state/x.json", b"{}")
