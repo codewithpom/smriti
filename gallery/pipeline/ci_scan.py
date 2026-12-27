@@ -513,6 +513,17 @@ def split_media(dest, names):
         f"export const MEDIA_HOSTS = {json.dumps(names)};\n", encoding="utf-8")
 
 
+def publish_source(env):
+    """Where a deploy reads from: storage, or a restored backup named by PUBLISH_FROM. Only the reading moves:
+    the deployed site's storage settings still come from the environment."""
+    folder = env.get("PUBLISH_FROM", "")
+    if not folder:
+        return open_remote()
+    if not (Path(folder) / "data" / "photos.json").is_file():
+        raise SystemExit("PUBLISH_FROM holds no gallery data")
+    return open_remote(dict(env, STORAGE_BACKEND="local", STORAGE_LOCAL_DIR=folder))
+
+
 def publish(remote, dest):
     """Lay out a Pages project: public/ (static site + obfuscated images), functions/, wrangler.toml.
     Data JSON is NOT copied: it names students and is served only by the login-checked Function."""
@@ -804,7 +815,7 @@ def main(argv=None):
     # scan or mutate storage, so it remains available for code deployments
     # while processing is held during a storage migration.
     if args.publish_dir:
-        publish(open_remote(), args.publish_dir)
+        publish(publish_source(os.environ), args.publish_dir)
         return 0
     if os.environ.get("SCAN_HOLD", "").lower() in ("1", "true", "yes"):
         _safe_print("scan skipped: storage migration hold is active")
