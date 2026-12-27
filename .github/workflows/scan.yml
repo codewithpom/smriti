@@ -14,6 +14,7 @@ on:
       migrate_from: { description: "Migrate from a backend", type: choice, options: ["", kv, r2, firebase, b2], default: "" }
       verbose: { description: "Print pipeline stdout", type: boolean, default: false }
       deploy_only: { description: "Deploy site and Functions without scanning", type: boolean, default: false }
+      from_backup: { description: "With deploy_only: read from the Drive backup, not storage", type: boolean, default: false }
   schedule:
     - cron: "17 3 * * *"
 
@@ -205,6 +206,18 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - name: Restore the Drive backup to publish from
+        # For when storage will not serve reads. Everything stays on this runner, which is thrown away.
+        if: ${{ inputs.from_backup && inputs.deploy_only }}
+        env:
+          RECOVERY_BACKUP_PASSWORD: ${{ secrets.DRIVE_BACKUP_PASSWORD }}
+          DRIVE_CLIENT_ID: ${{ secrets.DRIVE_CLIENT_ID }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.DRIVE_CLIENT_SECRET }}
+          DRIVE_REFRESH_TOKEN: ${{ secrets.DRIVE_REFRESH_TOKEN }}
+        run: |
+          python -m pip install -q "google-auth[requests]==2.62.2" cryptography==48.0.0
+          (cd gallery/pipeline && python storage_backup.py restore "$RUNNER_TEMP/restored")
+          echo "PUBLISH_FROM=$RUNNER_TEMP/restored" >> "$GITHUB_ENV"
       - name: Publish gallery
         # Site + obfuscated images + Functions, with a generated wrangler.toml that binds PHOTOS to the chosen storage.
         # Data JSON is never part of the static site: the login-checked Function serves it from storage.
@@ -228,7 +241,8 @@ jobs:
             mv media "$RUNNER_TEMP/media"
             for folder in "$RUNNER_TEMP"/media/*; do
               (cd "$folder" && npx --yes wrangler@4.159.0 pages deploy . --project-name "$(basename "$folder")" \
-                --branch main --commit-dirty=true > /dev/null)
+                --branch main --commit-dirty=true > "$RUNNER_TEMP/media.log" 2>&1) || { echo "a media deploy failed"; tail -5 "$RUNNER_TEMP/media.log"; exit 1; }
+              grep -E "Uploaded [0-9]+ files" "$RUNNER_TEMP/media.log" || true
             done
           fi
           npx --yes wrangler@4.159.0 pages deploy --commit-dirty=true
