@@ -19,6 +19,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
+import drive_backup
 import encrypted_backup
 from drive_backup import GoogleDrive, DriveError, MARKER, PART_NAME
 from encrypted_backup import BackupError
@@ -100,7 +101,26 @@ def _check(folder, keys, inventory):
             raise BackupError("some files were read wrongly")
 
 
-def backup(remote, drive, stamp=None, keep=8):
+def _same(path, size, checksum):
+    """True only when this file is surely the one in storage."""
+    return (bool(checksum) and path.is_file() and path.stat().st_size == size
+            and hashlib.md5(path.read_bytes()).hexdigest() == checksum)
+
+
+def _unpack_full_copy(seed, temp):
+    """The newest full copy made by drive_backup.py, so the first run need not download it from storage."""
+    if seed is None or not drive_backup.complete(seed):
+        return None
+    out = Path(temp) / "seed"
+    try:
+        drive_backup.restore(seed, out)
+    except (BackupError, DriveError, OSError):
+        print("the earlier full backup cannot be opened; downloading from storage instead")
+        return None
+    return out
+
+
+def backup(remote, drive, stamp=None, keep=8, seed=None):
     """Returns (files backed up, files downloaded from storage), or None if the day already has a backup."""
     stamp = stamp or datetime.now(timezone.utc).date().isoformat()
     name = f"snap-{stamp}"
@@ -124,6 +144,10 @@ def backup(remote, drive, stamp=None, keep=8):
                 previous = _index(drive, done[-1], temp)
             except (BackupError, KeyError, ValueError):
                 print("the last backup cannot be opened; taking everything again")
+        if len(inventory) * 2 < len(previous):
+            raise BackupError("storage lists far fewer files than the last backup; nothing was changed")
+        copy = None if done else _unpack_full_copy(seed, temp)
+        downloaded = 0
         finished = {f for f in drive.folders() if f.startswith("pack-") and MARKER in drive.list(f)}
         previous = {key: row for key, row in previous.items() if row[2] in finished}
         files = {key: previous[key] for key, (size, checksum) in inventory.items()
@@ -138,7 +162,15 @@ def backup(remote, drive, stamp=None, keep=8):
             pack = f"pack-{stamp}-{number:03d}"
             data = Path(temp) / "data"
             data.mkdir()
-            remote.fetch([k for k in keys if k in changed], data)
+            wanted = []
+            for key in (k for k in keys if k in changed):
+                if copy and _same(copy / key, *inventory[key]):
+                    (data / key).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(copy / key, data / key)
+                else:
+                    wanted.append(key)
+            remote.fetch(wanted, data)
+            downloaded += len(wanted)
             old = {}
             for key in (k for k in keys if k in carried):
                 folder = old.get(files[key][2]) or _fetch_folder(drive, files[key][2], temp)
@@ -157,7 +189,7 @@ def backup(remote, drive, stamp=None, keep=8):
         (listing / INDEX).write_text(json.dumps(files), encoding="utf-8")
         _store(drive, name, listing, temp, needs=sorted({row[2] for row in files.values()}))
         prune(drive, keep, temp)
-    return len(files), len(changed)
+    return len(files), downloaded
 
 
 def prune(drive, keep, temp):
@@ -202,7 +234,7 @@ def main(argv=None):
         drive = GoogleDrive(collection="storage")
         if args.action == "backup":
             from remote import open_remote
-            result = backup(open_remote(), drive, keep=args.keep)
+            result = backup(open_remote(), drive, keep=args.keep, seed=GoogleDrive())
             if result:
                 print(f"backup verified: {result[0]} files, {result[1]} downloaded; {len(snapshots(drive))} backups kept")
         elif args.action == "restore":
