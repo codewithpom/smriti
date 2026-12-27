@@ -180,6 +180,23 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(seen[0], ["rclone", "lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype", "--fast-list",
                                    "r2:bucket/img", "--use-server-modtime", "--s3-no-head", "--log-level", "ERROR"])
 
+    def test_a_failed_read_never_looks_like_a_missing_file(self):
+        def rclone(listing, listing_code=0):
+            def run(args, **_):
+                class Result:
+                    returncode = listing_code if args[1] == "lsjson" else 0
+                    stdout = listing if args[1] == "lsjson" else b""
+                return Result()
+            return R2Remote("bucket", run)
+        with self.assertRaises(RuntimeError):   # listed with a size, but nothing came back
+            rclone(b'[{"Path":"a.json","Size":5}]').get("state/a.json")
+        with self.assertRaises(RuntimeError):
+            rclone(b"", 1).get("state/a.json")
+        with self.assertRaises(RuntimeError):
+            rclone(b"", 1).ls("img/")
+        self.assertIsNone(rclone(b"[]").get("state/a.json"))
+        self.assertEqual(rclone(b"", 3).ls("img/"), [])
+
     def test_firebase_json_api_object_and_directory_contract(self):
         fake = FakeGCS()
         remote = FirebaseStorageRemote("gallery-bucket", session=fake)
