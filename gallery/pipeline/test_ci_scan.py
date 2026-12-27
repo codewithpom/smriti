@@ -391,6 +391,27 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([p.name for p in (public / "avatars").iterdir()], [portrait])
         self.assertEqual((public / "avatars" / portrait).read_bytes(), b"portrait")
 
+    def test_media_projects_take_the_pictures_and_the_site_learns_where(self):
+        import ci_scan
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td)
+            (dest / "public" / "img").mkdir(parents=True)
+            (dest / "public" / "js").mkdir()
+            names = [f"{n:08x}" + "a" * 16 + ".webp" for n in range(6)]
+            for name in names:
+                (dest / "public" / "img" / name).write_bytes(b"x")
+            (dest / "_headers").write_text("/img/*")
+            with patch.object(ci_scan, "GALLERY", dest):
+                ci_scan.split_media(dest, ["one-1", "two-2"])
+            self.assertEqual(sorted(p.name for p in (dest / "media" / "one-1" / "img").iterdir()), names[0::2])
+            self.assertEqual(sorted(p.name for p in (dest / "media" / "two-2" / "img").iterdir()), names[1::2])
+            self.assertTrue((dest / "media" / "one-1" / "_headers").is_file())
+            self.assertEqual(list((dest / "public" / "img").iterdir()), [])
+            self.assertIn('["one-1", "two-2"]', (dest / "public" / "js" / "media-hosts.js").read_text())
+        self.assertEqual(ci_scan.media_projects({}), [])
+        with self.assertRaises(ValueError):
+            ci_scan.media_projects({"MEDIA_PROJECTS": "a,a"})
+
     def test_packed_recovery_images_and_portraits(self):
         baseline = self.root / "baseline"
         baseline.mkdir()

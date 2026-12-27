@@ -484,6 +484,35 @@ def pages_config(env, web_files=""):
     return "\n".join(lines) + "\n"
 
 
+MEDIA_LIMIT = 19_500   # a free Pages project holds 20,000 files
+
+
+def media_projects(env):
+    names = [name.strip() for name in env.get("MEDIA_PROJECTS", "").split(",") if name.strip()]
+    if any(not re.fullmatch(r"[a-z0-9-]+", name) for name in names) or len(set(names)) != len(names):
+        raise ValueError("invalid MEDIA_PROJECTS")
+    return names
+
+
+def split_media(dest, names):
+    """Move the pictures out of the site into one folder per media project, chosen by name."""
+    public = dest / "public"
+    folders = [dest / "media" / name for name in names]
+    for folder in folders:
+        (folder / "img").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(GALLERY / "_headers", folder / "_headers")
+    counts = [0] * len(names)
+    for path in sorted((public / "img").iterdir()):
+        if path.is_file() and re.fullmatch(r"[0-9a-f]{24}\.[a-z]+", path.name):
+            index = int(path.name[:8], 16) % len(names)
+            path.replace(folders[index] / "img" / path.name)
+            counts[index] += 1
+    if max(counts) > MEDIA_LIMIT:
+        raise ValueError("a media project is full; add one to MEDIA_PROJECTS")
+    (public / "js" / "media-hosts.js").write_text(
+        f"export const MEDIA_HOSTS = {json.dumps(names)};\n", encoding="utf-8")
+
+
 def publish(remote, dest):
     """Lay out a Pages project: public/ (static site + obfuscated images), functions/, wrangler.toml.
     Data JSON is NOT copied: it names students and is served only by the login-checked Function."""
@@ -515,6 +544,9 @@ def publish(remote, dest):
     cache = Path(os.environ.get("SMRITI_IMG_CACHE", Path.home() / ".cache" / "smriti-img"))
     count = _copy_missing_images(remote, cache, public / "img")
     obfuscate.copy_portraits(remote.get_json("data/people.json", []), public / "img", public / "avatars")
+    names = media_projects(os.environ)
+    if names:
+        split_media(dest, names)
     return count
 
 
