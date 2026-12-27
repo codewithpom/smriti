@@ -1,15 +1,25 @@
 # Encrypted backups to Google Drive
 
-`gallery/pipeline/drive_backup.py` encrypts a folder of private data on your machine
-(or on the runner) and uploads only the encrypted parts to a **separate** Gmail
-account's Drive. Each run is a full copy in `Smriti backups/smriti-YYYY-MM-DD`.
-The newest 8 complete copies are kept; older ones are deleted permanently.
+The files are encrypted on your machine (or on the runner) and only the encrypted parts are
+uploaded to a **separate** Gmail account's Drive.
 
-`.github/workflows/drive-backup.yml` copies the whole private storage and backs it up every
-week. Until the secrets below exist, it does nothing.
+`.github/workflows/drive-backup.yml` backs up the whole private storage every week with
+`gallery/pipeline/storage_backup.py`. Until the secrets below exist, it does nothing.
 
-Eight copies must fit in the account's free space (15 GB). If the data is larger
-than about 1.5 GB, use a smaller `--keep`.
+It is incremental: it lists the storage, downloads only the files that are new or changed, and adds
+them to `Smriti backups (storage)`:
+
+- `pack-YYYY-MM-DD-NNN`: new or changed files of one run, at most about 200 MB each
+- `snap-YYYY-MM-DD`: which pack holds each file that existed that day
+
+The newest 8 snaps are kept with every pack they need. When a file is deleted from the storage, the
+pack that held it is rewritten without it (from the Drive copy, not the storage), so the deleted file
+is gone from the backups after 8 more runs. So Drive holds about one copy of the data plus 8 weeks of
+changes, and a quiet week downloads nothing from the storage.
+
+`gallery/pipeline/drive_backup.py` makes a full copy of any folder, for photos that are only on a PC
+(below). Full copies of the storage made before the incremental backup stay in `Smriti backups`; open
+them with `drive_backup.py`, and delete them once the new backup has run and verified.
 
 ## Setup (once)
 
@@ -73,6 +83,16 @@ python drive_backup.py backup D:\path\to\photos --set photos --client-file C:\pa
 
 Use `--set photos` with `verify`, `list` and `restore` too.
 
+## Check and restore the storage backup on a PC
+
+In PowerShell, from `gallery/pipeline`, with `RECOVERY_BACKUP_PASSWORD` and the three `DRIVE_*`
+variables set:
+
+```
+python storage_backup.py verify
+python storage_backup.py restore D:\restored --name snap-YYYY-MM-DD
+```
+
 ## Restore on GitHub, without the password at hand
 
 GitHub keeps its own copy of the password secret, which cannot be read back but can be used. In the
@@ -82,7 +102,7 @@ private storage. Live files are never overwritten. Delete `restored/` when you a
 copy, including photos that were removed from the site after the backup. This does not replace saving the password:
 it stops working if the repository or its secrets are deleted.
 
-## Check and restore on a PC
+## Check and restore a full copy on a PC
 
 In PowerShell, from `gallery/pipeline`:
 
@@ -99,7 +119,8 @@ or not exist, and should be outside the repository because it holds private data
 Run `verify` now and then: a backup is only useful if it restores.
 
 If the OAuth client is gone, download one `smriti-YYYY-MM-DD` folder from Drive in the
-browser, delete `complete.json` from it, and run:
+browser (for a storage backup, the snap and every pack its `index.json` names), delete
+`complete.json`, and run for each:
 
 ```
 python encrypted_backup.py unpack <downloaded folder> <destination>

@@ -177,7 +177,8 @@ class RemoteTests(unittest.TestCase):
             return Result()
         remote = R2Remote("bucket", run)
         self.assertEqual(remote.ls("img"), [("img/web/x.jpg", 7)])   # recursive listing keeps subfolders
-        self.assertEqual(seen[0], ["rclone", "lsjson", "-R", "--files-only", "r2:bucket/img", "--log-level", "ERROR"])
+        self.assertEqual(seen[0], ["rclone", "lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype", "--fast-list",
+                                   "r2:bucket/img", "--use-server-modtime", "--s3-no-head", "--log-level", "ERROR"])
 
     def test_firebase_json_api_object_and_directory_contract(self):
         fake = FakeGCS()
