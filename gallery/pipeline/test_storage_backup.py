@@ -99,6 +99,13 @@ class StorageBackupTest(unittest.TestCase):
         self.assertEqual(self.restored(), self.stored())
         self.assertEqual(full.files, before)
 
+    def test_an_upload_time_proves_a_file_is_in_the_full_copy(self):
+        path = self.root / "f"
+        path.write_bytes(b"abc")
+        self.assertTrue(s._same(path, 3, "at:2026-12-26T17:40:00Z", "2026-12-27"))
+        self.assertFalse(s._same(path, 3, "at:2026-12-27T01:00:00Z", "2026-12-27"))
+        self.assertFalse(s._same(path, 4, "at:2026-12-26T17:40:00Z", "2026-12-27"))
+
     def test_a_sudden_loss_of_most_files_changes_nothing(self):
         self.day(1)
         before = dict(self.drive.files)
