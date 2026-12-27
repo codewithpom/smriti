@@ -88,6 +88,25 @@ class StorageBackupTest(unittest.TestCase):
         self.assertEqual(self.restored(), self.stored())
         self.assertFalse([f for f, _ in self.drive.files if "2026-12-02" in f])
 
+    def test_the_first_run_reuses_an_earlier_full_copy(self):
+        full = FakeDrive()
+        s.drive_backup.backup(self.root / "storage", full, stamp="2026-11-28")
+        self.remote.put("img/c.jpg", b"new since that copy")
+        self.remote.put("img/a.jpg", b"SECRETPHOTO-Z" * 50)   # same size, different content
+        before = dict(full.files)
+        self.assertEqual(self.day(1, seed=full), (4, 2))
+        self.assertEqual(sorted(self.remote.fetched), ["img/a.jpg", "img/c.jpg"])
+        self.assertEqual(self.restored(), self.stored())
+        self.assertEqual(full.files, before)
+
+    def test_a_sudden_loss_of_most_files_changes_nothing(self):
+        self.day(1)
+        before = dict(self.drive.files)
+        self.remote.delete(["img/a.jpg", "img/b.jpg"])
+        with self.assertRaises(s.BackupError):
+            self.day(2, keep=1)
+        self.assertEqual(self.drive.files, before)
+
     def test_empty_storage_or_a_bad_read_is_refused(self):
         with self.assertRaises(s.BackupError):
             s.backup(LocalRemote(self.root / "empty"), self.drive, stamp="2026-12-01")
