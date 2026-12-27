@@ -136,6 +136,7 @@ def backup(remote, drive, stamp=None, keep=8, seed=None):
                  if not key.startswith("restored/") and not key.endswith("/")}
     if not inventory:
         raise BackupError("storage is empty")   # never replace good backups with nothing
+    print(f"storage lists {len(inventory)} files", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="smriti-inc-") as temp:
         previous = {}
@@ -169,6 +170,7 @@ def backup(remote, drive, stamp=None, keep=8, seed=None):
                     shutil.move(copy / key, data / key)
                 else:
                     wanted.append(key)
+            print(f"pack {number}: {len(keys) - len(wanted)} files from Drive, {len(wanted)} from storage", flush=True)
             remote.fetch(wanted, data)
             downloaded += len(wanted)
             old = {}
