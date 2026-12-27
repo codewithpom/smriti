@@ -1,4 +1,5 @@
 import { IMAGE_BASE, API } from './config.js';
+import { MEDIA_HOSTS } from './media-hosts.js';
 
 // DOM builder. Text goes in through text nodes only, never innerHTML, so data cannot inject markup.
 export function add(n, kids) {
@@ -23,7 +24,11 @@ export function el(tag, attrs, ...kids) {
   return add(n, kids);
 }
 
-export const imgUrl = (p) => IMAGE_BASE + p;
+// Which media project has a picture follows from its hashed name; ci_scan.split_media uses the same rule.
+export const imgUrl = (p) => {
+  const name = MEDIA_HOSTS.length && /^img\/([0-9a-f]{8})[0-9a-f]{16}\./.exec(p);
+  return name ? `https://${MEDIA_HOSTS[parseInt(name[1], 16) % MEDIA_HOSTS.length]}.pages.dev/${p}` : IMAGE_BASE + p;
+};
 // Portraits can be replaced under the same name, so they load from avatars/, outside the year-long img/ cache.
 export const avatarUrl = (p) => imgUrl(p.replace(/^img\/(?=[0-9a-f]{24}\.)/, 'avatars/'));
 export const cssUrl = (p) => `url("${imgUrl(p).replace(/["\\\n\r]/g, encodeURIComponent)}")`;

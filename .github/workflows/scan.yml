@@ -214,9 +214,21 @@ jobs:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           # Optional: the chat and games Worker. Unset means the site is published without it.
           LIVE_WORKER: ${{ vars.LIVE_WORKER }}
+          # Optional: comma-separated Pages projects that hold the pictures. Unset means the site holds them.
+          MEDIA_PROJECTS: ${{ vars.MEDIA_PROJECTS }}
         run: |
           python gallery/pipeline/ci_scan.py --publish-dir "$RUNNER_TEMP/site"
           if [ -n "$LIVE_WORKER" ]; then
             (cd gallery/live && npm ci --omit=dev && npx --yes wrangler@4.159.0 deploy --name "$LIVE_WORKER")
           fi
-          cd "$RUNNER_TEMP/site" && npx --yes wrangler@4.159.0 pages deploy --commit-dirty=true
+          cd "$RUNNER_TEMP/site"
+          # Pictures go up first, so the site never points at one that is not there yet. Outside the site
+          # folder, so that its wrangler.toml does not apply to them.
+          if [ -d media ]; then
+            mv media "$RUNNER_TEMP/media"
+            for folder in "$RUNNER_TEMP"/media/*; do
+              (cd "$folder" && npx --yes wrangler@4.159.0 pages deploy . --project-name "$(basename "$folder")" \
+                --branch main --commit-dirty=true > /dev/null)
+            done
+          fi
+          npx --yes wrangler@4.159.0 pages deploy --commit-dirty=true
