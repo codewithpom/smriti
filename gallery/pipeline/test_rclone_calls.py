@@ -18,7 +18,7 @@ WHEN = "Sat, 26 Dec 2026 10:00:00 GMT"
 
 class FakeS3(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    objects, calls = {}, []
+    objects, calls, refuse = {}, [], False
 
     def log_message(self, *args):
         pass
@@ -41,6 +41,8 @@ class FakeS3(BaseHTTPRequestHandler):
         if not key and not head:
             return self._list(query)
         self.calls.append("B " + ("HEAD " if head else "GET ") + key)
+        if self.refuse:   # a daily cap: downloads and file lookups are refused, listings still work
+            return self._send(403, head=head)
         data = self.objects.get(key)
         if data is None:
             return self._send(404, head=head)
@@ -86,6 +88,7 @@ class RcloneCallsTest(unittest.TestCase):
         FakeS3.objects = {f"img/{n}.jpg": bytes([n]) * 100 for n in range(20)}
         FakeS3.objects.update({"data/people.json": b"[]", "img/odd [1] {x}.jpg": b"odd"})
         FakeS3.calls = []
+        FakeS3.refuse = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeS3)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = patch.dict(os.environ, {
@@ -128,6 +131,13 @@ class RcloneCallsTest(unittest.TestCase):
         self.assertEqual(FakeS3.objects["state/x.json"], b"{}")
         self.assertEqual([c for c in self.billed() if c.startswith("B GET")], [])
         self.assertLessEqual(len(self.billed()), 1)
+
+    def test_a_refused_read_is_an_error_not_a_missing_file(self):
+        FakeS3.refuse = True
+        with self.assertRaises(RuntimeError):
+            self.remote.get("data/people.json")
+        with self.assertRaises(RuntimeError):
+            self.remote.pull_dir("img/", self.tmp.name)
 
     def test_one_file_reads_and_a_missing_one_is_none(self):
         self.assertEqual(self.remote.get("data/people.json"), b"[]")

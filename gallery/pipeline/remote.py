@@ -169,6 +169,10 @@ class LocalRemote(Remote):
         self.stats["deletes"] += bool(keys)
 
 
+class _NoSuchFolder(RuntimeError):
+    """rclone found nothing at that path."""
+
+
 def _filter_line(key):
     """An rclone filter rule that matches exactly this key."""
     return "/" + re.sub(r"([*?\[\]{}\\])", r"\\\1", key) + "\n"
@@ -186,6 +190,8 @@ class R2Remote(Remote):
         # Without these, rclone asks S3 about each file again (one paid-for "Class B" call each) for a date we never use.
         result = self.run(["rclone", *args, "--use-server-modtime", "--s3-no-head", "--log-level", "ERROR"],
                           input=input, capture_output=True, check=False)
+        if result.returncode == 3:   # rclone: directory not found
+            raise _NoSuchFolder("rclone folder is missing")
         if result.returncode:
             raise RuntimeError("rclone operation failed")
         return result.stdout or b""
@@ -198,10 +204,20 @@ class R2Remote(Remote):
         try:
             rows = json.loads(self._call(["lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype",
                                           "--fast-list", self._remote(prefix)]).decode() or "[]")
-        except RuntimeError:
-            return []   # rclone errors when the prefix does not exist yet
+        except _NoSuchFolder:
+            return []   # any other failure raises: an empty answer here would publish a site without its photos
         base = prefix.rstrip("/")
         return sorted(((base + "/" if base else "") + row["Path"], row["Size"]) for row in rows)
+
+    def _size(self, key):
+        """The stored size of one file, or None if it does not exist. Raises if storage cannot say."""
+        parent, _, name = key.rpartition("/")
+        try:
+            rows = json.loads(self._call(["lsjson", "--files-only", "--no-modtime", "--no-mimetype",
+                                          self._remote(parent)]).decode() or "[]")
+        except _NoSuchFolder:
+            return None
+        return next((row["Size"] for row in rows if row["Path"] == name), None)
 
     def inventory(self):
         # One listing call per 1000 files. Unlike ls(), a failure here raises: a backup must not see "nothing".
@@ -224,12 +240,15 @@ class R2Remote(Remote):
         try:
             data = self._call(["cat", self._remote(key)])
         except RuntimeError:
-            if not self.ls(key):
-                return None   # missing key, same contract as KV and local
-            raise
-        # rclone 1.60 reads a missing key as an empty directory: nothing printed, and no error.
-        if not data and not self.ls(key):
-            return None
+            data = None
+        # rclone 1.60 can print nothing and report success, both for a missing file and for a refused read.
+        # Only a listing that works may say a file is missing.
+        if not data:
+            size = self._size(key)
+            if size is None:
+                return None
+            if data is None or size:
+                raise RuntimeError("rclone operation failed")
         self.stats["bytes_out"] += len(data)
         return data
 
