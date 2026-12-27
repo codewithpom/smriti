@@ -166,8 +166,8 @@ class MatchTest(Base):
         refs = {"known": [1, 0, 0, 0], HIDDEN: [0, 1, 0, 0]}
         queries = [[self.vec(.1, .9)],      # clearly the hidden person
                    [self.vec(.1, .35)],     # only a candidate for them
-                   [self.vec(.5, .48)],     # known is high; the margin would fail with the hidden reference counted
-                   [self.vec(.45, .7)],     # known is high on its own, so it stays
+                   [self.vec(.6, .58)],     # known is high; the margin would fail with the hidden reference counted
+                   [self.vec(.6, .7)],      # known is high on its own, so it stays
                    [self.vec(.3, .8)],      # known is only a candidate, hidden is high
                    [self.vec(.1, .9), self.vec(.1, .8)]]   # one person, once per photo
         out = self.run_match(refs, queries, hidden=[HIDDEN])

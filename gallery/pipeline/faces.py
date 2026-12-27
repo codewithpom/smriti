@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 import auto_people
+import batch_vote
 from face_quality import quality, quality_without_crop
 
 GALLERY = Path(__file__).resolve().parent.parent
@@ -381,17 +382,24 @@ def face_q(face):
     return face.get("q", quality_without_crop(face.get("det", 0.9), face["px"]))
 
 
-def prototype_bank(raw, emb, ref_emb, ref_ids, face_fix):
-    """Portraits, all confirmations, and one quality-weighted core prototype per person."""
-    bank_e, bank_p = list(ref_emb), list(ref_ids)
+def prototype_bank(raw, emb, ref_emb, ref_ids, face_fix, meta=None):
+    """Portraits, clean confirmations, and one quality-weighted core prototype per person; nobody who left."""
+    gone = {pid for pid, person in (meta or {}).items() if person.get("left")}
+    cards = {}
+    for vector, pid in zip(ref_emb, ref_ids):
+        cards.setdefault(pid, []).append(vector)
+    bank_e = [v for v, pid in zip(ref_emb, ref_ids) if pid not in gone]
+    bank_p = [pid for pid in ref_ids if pid not in gone]
     core = {}
     for row in raw:
         for i, face in enumerate(row["faces"]):
             if face.get("embedding_missing"):
                 continue   # preserve historical labels without treating missing biometrics as references
             pid = face_fix.get(f"{row['photo']}:{i}")
-            if pid and pid != "none" and pid not in UNKNOWN:
+            if pid and pid != "none" and pid not in UNKNOWN and pid not in gone:
                 vector, q = emb[face["e"]], face_q(face)
+                if not any(batch_vote.clean_reference(vector, face["px"], q, card) for card in cards.get(pid, [None])):
+                    continue
                 bank_e.append(vector); bank_p.append(pid)
                 if q >= Q_CORE:
                     core.setdefault(pid, []).append((vector, q))
@@ -476,9 +484,9 @@ def match():
         ref_ids = [aliases.get(pid, pid) for pid in ref_ids]
         face_fix = {key: aliases.get(pid, pid) if pid != "none" else pid for key, pid in face_fix.items()}
 
-    bank_e, bank_p = prototype_bank(raw, emb, ref_emb, ref_ids, face_fix)
     meta_path = DATA / "people_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    bank_e, bank_p = prototype_bank(raw, emb, ref_emb, ref_ids, face_fix, meta)
     hidden = {pid for pid, person in meta.items() if person.get("hidden")}
 
     out = {}
@@ -500,7 +508,7 @@ def match():
             elif fixed:
                 r.update(person=fixed, status="confirmed", score=1.0)
             else:
-                t_high = T_HIGH + (LOWQ_EXTRA if face_q(f) < Q_CORE else 0)
+                t_high = batch_vote.T_HIGH + (LOWQ_EXTRA if face_q(f) < Q_CORE else 0)
                 person, score, status = decide(ranked, f["px"], t_high=t_high)
                 r.update(person=person, score=score, status=status)
                 person, score, status = decide(everyone, f["px"], t_high=t_high)
@@ -517,6 +525,10 @@ def match():
                     seen[r["person"]] = r
                 else:
                     r.update(person=None, status="candidate")
+        # stricter naming rules; run before hidden people are added, so they still change nothing for the others
+        sizes = [{"px": f["px"], "q": face_q(f)} for f in row["faces"]]
+        for r, new in zip(res, batch_vote.apply_rules([{**r, **size} for r, size in zip(res, sizes)], meta)):
+            r.update(person=new["person"], status=new["status"])
         # A hidden person takes only a face that nobody else has, at "high", once per photo; never as a candidate.
         best = {}
         for r, person, score in claims:
@@ -524,6 +536,9 @@ def match():
                 best[person] = (r, score)
         for person, (r, score) in best.items():
             r.update(person=person, score=score, status="high")
+        checked = batch_vote.apply_rules([{**r, **size} for r, size in zip(res, sizes)], meta)
+        for r, _ in best.values():
+            r.update(person=checked[r["i"]]["person"], status=checked[r["i"]]["status"])
         out[row["photo"]] = res
 
     # cluster every face that has no name yet, so one answer can name a whole cluster
