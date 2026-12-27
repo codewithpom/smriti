@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import sys
 import tarfile
@@ -37,6 +38,20 @@ class Remote:
 
     def put_json(self, key, obj):
         self.put(key, json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode(), "application/json")
+
+    def inventory(self):
+        """{key: (size, checksum)} for every file. A checksum of None means "cannot tell if it changed"."""
+        return {key: (size, None) for key, size in self.ls("")}
+
+    def fetch(self, keys, dest):
+        """Download just these keys under dest."""
+        for key in keys:
+            data = self.get(key)
+            if data is None:
+                raise RuntimeError("a listed file could not be read")
+            target = Path(dest).joinpath(*PurePosixPath(key).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
 
     def pull_dir(self, prefix, dest):
         dest = Path(dest)
@@ -129,6 +144,9 @@ class LocalRemote(Remote):
                     out.append((key, p.stat().st_size))
         return sorted(out)
 
+    def inventory(self):
+        return {key: (size, hashlib.md5(self._path(key).read_bytes()).hexdigest()) for key, size in self.ls("")}
+
     def get(self, key):
         p = self._path(key)
         self.stats["reads"] += 1
@@ -151,6 +169,11 @@ class LocalRemote(Remote):
         self.stats["deletes"] += bool(keys)
 
 
+def _filter_line(key):
+    """An rclone filter rule that matches exactly this key."""
+    return "/" + re.sub(r"([*?\[\]{}\\])", r"\\\1", key) + "\n"
+
+
 class R2Remote(Remote):
     backend = "r2"
     name = "r2"   # the rclone remote, configured by RCLONE_CONFIG_<NAME>_* variables
@@ -160,7 +183,9 @@ class R2Remote(Remote):
         self.bucket, self.run = bucket, run
 
     def _call(self, args, input=None):
-        result = self.run(["rclone", *args, "--log-level", "ERROR"], input=input, capture_output=True, check=False)
+        # Without these, rclone asks S3 about each file again (one paid-for "Class B" call each) for a date we never use.
+        result = self.run(["rclone", *args, "--use-server-modtime", "--s3-no-head", "--log-level", "ERROR"],
+                          input=input, capture_output=True, check=False)
         if result.returncode:
             raise RuntimeError("rclone operation failed")
         return result.stdout or b""
@@ -171,11 +196,28 @@ class R2Remote(Remote):
     def ls(self, prefix=""):
         self.stats["lists"] += 1
         try:
-            rows = json.loads(self._call(["lsjson", "-R", "--files-only", self._remote(prefix)]).decode() or "[]")
+            rows = json.loads(self._call(["lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype",
+                                          "--fast-list", self._remote(prefix)]).decode() or "[]")
         except RuntimeError:
             return []   # rclone errors when the prefix does not exist yet
         base = prefix.rstrip("/")
         return sorted(((base + "/" if base else "") + row["Path"], row["Size"]) for row in rows)
+
+    def inventory(self):
+        # One listing call per 1000 files. Unlike ls(), a failure here raises: a backup must not see "nothing".
+        rows = json.loads(self._call(["lsjson", "-R", "--files-only", "--no-modtime", "--no-mimetype", "--fast-list",
+                                      "--hash", "--hash-type", "md5", self._remote()]).decode() or "[]")
+        return {row["Path"]: (row["Size"], (row.get("Hashes") or {}).get("md5") or None) for row in rows}
+
+    def fetch(self, keys, dest):
+        # A filtered copy lists once and downloads each file once. --files-from would look every file up first.
+        if not keys:
+            return
+        with tempfile.TemporaryDirectory() as temp:
+            wanted = Path(temp) / "wanted.txt"
+            wanted.write_text("".join(_filter_line(key) for key in keys), encoding="utf-8")
+            self._call(["copy", self._remote(), str(dest), "--include-from", str(wanted), "--fast-list"])
+        self.stats["reads"] += len(keys)
 
     def get(self, key):
         self.stats["reads"] += 1
@@ -267,6 +309,19 @@ class FirebaseStorageRemote(Remote):
                 break
         self.stats["lists"] += 1
         return out
+
+    def inventory(self):
+        out, page_token = {}, None
+        while True:
+            params = {"pageSize": 1000, "fields": "items(name,size,md5Hash),nextPageToken"}
+            if page_token:
+                params["pageToken"] = page_token
+            payload = self._request("GET", f"{self.api_root}{self.bucket_path}", params=params).json()
+            for item in payload.get("items", []):
+                out[item["name"]] = (int(item.get("size", 0)), item.get("md5Hash"))
+            page_token = payload.get("nextPageToken")
+            if not page_token:
+                return out
 
     def get(self, key):
         response = self._request("GET", self._object_url(key, download=True),
