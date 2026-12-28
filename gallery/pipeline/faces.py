@@ -500,6 +500,27 @@ def restore_kept(photo, res, kept, aliases, allowed):
         taken.add(person)
 
 
+def apply_checked(res, checked, aliases):
+    """An imported photo shows only the names checked by hand: [[bbox, person], ...]. A correction still wins."""
+    def overlap(a, b):
+        w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+        h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+        inter = max(w, 0) * max(h, 0)
+        return inter / (a[2] * a[3] + b[2] * b[3] - inter or 1)
+
+    for r in res:
+        if r["status"] == "high":
+            r.update(person=None, status="candidate")
+    taken = {r["person"] for r in res if r["status"] == "confirmed"}
+    for bbox, person in checked:
+        person = aliases.get(person, person)
+        free = [r for r in res if r["status"] in ("unknown", "candidate", "tiny")]
+        best = max(free, key=lambda r: overlap(r["bbox"], bbox), default=None)
+        if person not in taken and best is not None and overlap(best["bbox"], bbox) >= 0.5:
+            best.update(person=person, score=1.0, status="high")
+            taken.add(person)
+
+
 def match():
     raw = json.loads((DATA / "faces_raw.json").read_text(encoding="utf-8"))
     emb = np.load(DATA / "face_emb.npy")
@@ -522,6 +543,8 @@ def match():
     hidden = {pid for pid, person in meta.items() if person.get("hidden")}
 
     kept = kept_names()
+    checked_path = DATA / "import_names.json"
+    checked_names = json.loads(checked_path.read_text(encoding="utf-8")) if checked_path.exists() else {}
     allowed = set(bank_p.tolist()) | {pid for pid, person in meta.items() if not person.get("left")}
     out = {}
     by_face = {(row["photo"], i): f for row in raw for i, f in enumerate(row["faces"])}
@@ -574,6 +597,8 @@ def match():
         for r, _ in best.values():
             r.update(person=checked[r["i"]]["person"], status=checked[r["i"]]["status"])
         restore_kept(row["photo"], res, kept, aliases, allowed)
+        if row["photo"] in checked_names:
+            apply_checked(res, checked_names[row["photo"]], aliases)
         out[row["photo"]] = res
 
     # cluster every face that has no name yet, so one answer can name a whole cluster
