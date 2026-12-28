@@ -181,6 +181,41 @@ def _fetch_facebook(remote, verbose):
     return added, changed
 
 
+IMPORT_PREFIX = "import/facebook/"
+
+
+def _import_entries(remote, known, folder):
+    """A hand-checked batch sent from a PC: fb-*.jpg plus names.json, which is sent last.
+    Returns catalog entries for the new photos and the storage keys to delete afterwards."""
+    keys = [key for key, _ in remote.ls(IMPORT_PREFIX)]
+    if IMPORT_PREFIX + "names.json" not in keys:
+        return [], []
+    with tempfile.TemporaryDirectory() as tmp:
+        remote.pull_dir(IMPORT_PREFIX, tmp)
+        checked = json.loads((Path(tmp) / "names.json").read_text(encoding="utf-8"))
+        folder.mkdir(parents=True, exist_ok=True)
+        entries, names = [], {}
+        for name, faces_named in sorted(checked.items()):
+            source = Path(tmp) / name
+            if not re.fullmatch(r"fb-[0-9a-f]{12}\.jpg", name) or not source.is_file():
+                raise RuntimeError("incomplete import")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            path = folder / name
+            shutil.copy2(source, path)
+            info = dedupe.image_info(path)
+            if dedupe.find_match(info, known):
+                continue
+            entry = catalog_mod.entry_for(path, f"facebook/{name}", "facebook",
+                                          {"sha": info["sha"], "upload_sha": digest, "ph": info["ph"], "pending": False})
+            entries.append(entry)
+            names[entry["id"]] = faces_named
+            known.append({**info, "id": entry["id"]})
+    target = DATA / "import_names.json"
+    previous = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
+    target.write_text(json.dumps({**previous, **names}), encoding="utf-8")
+    return entries, keys
+
+
 def _normalise(data, path):
     with Image.open(io.BytesIO(data)) as source:
         date = None
@@ -576,7 +611,8 @@ def scan(args, remote=None):
         # Facebook goes first, so that a day with nothing new stops before the expensive pull.
         fb_photos, fb_changed = _fetch_facebook(remote, verbose) if args.fetch_facebook else ([], False)
         rebuild = remote.get(REBUILD) is not None   # descriptions, events or places were sent from a PC
-        if (not pending_snapshot and not review_snapshot and not fb_photos and not rebuild and
+        importing = bool(remote.ls(IMPORT_PREFIX + "names.json"))
+        if (not pending_snapshot and not review_snapshot and not fb_photos and not rebuild and not importing and
                 not args.recluster and not args.reembed and not args.eval and not rematch):
             if fb_changed:
                 remote.put(FB_ARCHIVE_KEY, (DATA / "fb_archive.sqlite3").read_bytes())
@@ -678,6 +714,8 @@ def scan(args, remote=None):
             known.append({**info, "id": entry["id"]})
             if uid:
                 statuses.setdefault(uid, []).append({"key": key, "state": "awaiting_approval", "photo": entry["id"], "at": now()})
+        imported, import_keys = _import_entries(remote, known, SRC / "facebook")
+        added.extend(imported)
         stage = "add"
         _status(remote, "running", stage, 4, steps, started, counts)
         catalog = catalog_mod.add_entries(catalog, added) if added else catalog
@@ -685,8 +723,8 @@ def scan(args, remote=None):
         process_entries = added + reused
         if supports_originals(remote):
             # keep the normalised JPEG (EXIF stripped) the catalog points at, so a later reembed finds it
-            remote.put_many([(f"originals/uploads/{e['name']}", (uploads_dir / e["name"]).read_bytes(), "image/jpeg")
-                             for e in process_entries if (uploads_dir / e["name"]).exists()])
+            remote.put_many([(f"originals/{e['file']}", (SRC / e["file"]).read_bytes(), "image/jpeg")
+                             for e in process_entries if (SRC / e["file"]).exists()])
         path.write_text(json.dumps(catalog, ensure_ascii=False, indent=2), encoding="utf-8")
         stage = "assets"
         _status(remote, "running", stage, 5, steps, started, counts)
@@ -778,6 +816,7 @@ def scan(args, remote=None):
         completed = [key for key in recorded if any(row.get("key") == key for rows in statuses.values() for row in rows)]
         to_delete = deleted_images + deleted_reviews + completed
         to_delete.extend(corrections_merged)
+        to_delete.extend(import_keys)
         if rebuild:
             to_delete.append(REBUILD)
         remote.delete(to_delete)

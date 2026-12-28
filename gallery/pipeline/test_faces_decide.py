@@ -2,6 +2,7 @@
 
 import numpy as np
 
+import faces
 from faces import decide, rank_persons, prototype_bank
 
 
@@ -35,6 +36,15 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(decide([("alpha", 0.27)], 28), (None, 0.0, "unknown"))
         self.assertEqual(decide([], 28), (None, 0.0, "unknown"))
         self.assertEqual(rank_persons([], [], vector(1)), [])
+
+class CheckedNamesTest(unittest.TestCase):
+    def test_only_checked_names_remain_and_a_correction_wins(self):
+        def face(x, person, status):
+            return {"bbox": [x, 0.1, 0.2, 0.2], "person": person, "score": 0.9, "status": status}
+        res = [face(0.0, "S9", "high"), face(0.3, None, "unknown"), face(0.6, "S3", "confirmed")]
+        faces.apply_checked(res, [[[0.3, 0.1, 0.2, 0.2], "S1"], [[0.6, 0.1, 0.2, 0.2], "S2"]], {})
+        self.assertEqual([(r["person"], r["status"]) for r in res],
+                         [(None, "candidate"), ("S1", "high"), ("S3", "confirmed")])
 
 
 if __name__ == "__main__":
