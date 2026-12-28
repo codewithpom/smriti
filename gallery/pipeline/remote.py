@@ -259,6 +259,20 @@ class R2Remote(Remote):
         self.stats["writes"] += 1
         self.stats["bytes_in"] += len(data)
 
+    def put_many(self, items):
+        # One copy sends files in parallel and retries the ones that fail; one rcat per file does neither.
+        items = list(items)
+        if not items:
+            return
+        with tempfile.TemporaryDirectory() as temp:
+            for key, data, _ in items:   # storage takes the content type from the file name
+                target = Path(temp) / key
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            self._call(["copy", temp, self._remote()])
+        self.stats["writes"] += len(items)
+        self.stats["bytes_in"] += sum(len(data) for _, data, _ in items)
+
     def delete(self, keys):
         if keys:
             self._call(["delete", "--files-from-raw", "-", self._remote()], input="\n".join(keys).encode())
