@@ -138,6 +138,22 @@ class ScanTest(unittest.TestCase):
         _, _, _, deleted_reviews = ci_scan._apply_reviews(self.local, [], {})
         self.assertEqual(deleted_reviews, [])
 
+    def test_import_adds_only_new_photos_to_the_facebook_album_with_their_names(self):
+        fresh, old = "fb-aaaaaaaaaaaa.jpg", "fb-bbbbbbbbbbbb.jpg"
+        self.local.put("import/facebook/" + fresh, self.raw)
+        self.local.put("import/facebook/" + old, (self.root / "published0.jpg").read_bytes())
+        for key in (*self.upload_keys, "pending/user-c/4-unreadable.jpg"):
+            self.local.delete([key])
+        faces_named = [[[0.1, 0.1, 0.2, 0.2], "S1"]]
+        self.local.put_json("import/facebook/names.json", {fresh: faces_named, old: faces_named})
+        args = type("Args", (), {"eval": False, "recluster": False, "reembed": False, "fetch_facebook": False})()
+        with patch("sys.stdout", new_callable=__import__("io").StringIO):
+            self.assertEqual(ci_scan.scan(args, self.local), 0)
+        added = [e for e in self.local.get_json("state/catalog.json") if e["scene"] == "facebook"]
+        self.assertEqual([(e["file"], e["pending"]) for e in added], [("facebook/" + fresh, False)])
+        self.assertEqual(self.local.get_json("state/import_names.json"), {added[0]["id"]: faces_named})
+        self.assertEqual(self.local.ls("import/"), [])
+
     def test_pending_duplicate_approval_rejection_and_safe_logs(self):
         with patch.object(ci_scan, "open_remote", return_value=self.local), patch("sys.stdout", new_callable=__import__("io").StringIO) as output:
             self.assertEqual(ci_scan.scan(type("Args", (), {"eval": False, "recluster": False, "reembed": False, "fetch_facebook": False})()), 0)
