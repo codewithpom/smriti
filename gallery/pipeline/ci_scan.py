@@ -203,7 +203,7 @@ def _import_entries(remote, known, folder):
             path = folder / name
             shutil.copy2(source, path)
             info = dedupe.image_info(path)
-            if dedupe.find_match(info, known):
+            if (dedupe.find_match(info, known) or ("",))[0] == "duplicate":   # burst shots are only "similar": kept
                 continue
             entry = catalog_mod.entry_for(path, f"facebook/{name}", "facebook",
                                           {"sha": info["sha"], "upload_sha": digest, "ph": info["ph"], "pending": False})
