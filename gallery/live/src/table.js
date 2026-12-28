@@ -23,6 +23,14 @@ function rng() {
   return crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
 }
 
+// Beta testing: a roll picked for this seat through the debug route is used once.
+function rngFor(data, seat, rolling) {
+  const die = data.dice?.[seat];
+  if (!die || !rolling) return rng;
+  delete data.dice[seat];
+  return () => (die - 0.5) / 6;
+}
+
 const turnMs = (engine, state) => engine.turnMsFor?.(state) ?? engine.turnMs;
 
 // A waiting table closes after 2 min with no seated player connected, or 10 min with fewer than 2 seated.
@@ -129,9 +137,10 @@ export class Table {
     return reply({ ok: true });
   }
 
-  // Beta testing: read or edit a running UNO table. Only the key-protected Pages route calls this.
+  // Beta testing: read or edit a running UNO table, or pick a Ludo roll. Only the key-protected Pages route calls this.
   async debug(body) {
     const data = this.data;
+    if (data?.state && data.game === 'ludo') return this.debugDice(body);
     if (!data?.state || data.game !== 'uno') return reply({ ok: false, error: 'not_found' }, 404);
     const state = data.state;
     const { op, seat, index } = body ?? {};
@@ -163,6 +172,21 @@ export class Table {
       this.broadcast();
     }
     return reply({ ok: true, id: data.id, status: data.status, moves: data.moves, players: data.players, state: { ...state, deck: state.deck.length, log: undefined } });
+  }
+
+  async debugDice(body) {
+    const data = this.data;
+    const { op, seat, die } = body ?? {};
+    if (op !== undefined) {
+      const seated = Number.isInteger(seat) && seat >= 0 && seat < data.players.length;
+      // A null die goes back to a random roll.
+      if (op !== 'die' || data.status !== 'playing' || !seated || !(die === null || [1, 2, 3, 4, 5, 6].includes(die))) {
+        return reply({ ok: false, error: 'bad_message' }, 400);
+      }
+      data.dice = { ...data.dice, [seat]: die };
+      await this.save();
+    }
+    return reply({ ok: true, id: data.id, game: data.game, status: data.status, players: data.players, turn: this.turn()[0] ?? null, die: data.state.die, dice: data.dice ?? {} });
   }
 
   seatOf(uid) {
@@ -550,7 +574,7 @@ export class Table {
     if (!anytime && !previous.includes(seat)) return 'not_your_turn';
     let next;
     try {
-      next = engine.move(data.state, seat, move, rng);
+      next = engine.move(data.state, seat, move, rngFor(data, seat, move?.roll === true));
     } catch {
       return 'illegal';
     }
@@ -656,7 +680,7 @@ export class Table {
       if (data.status !== 'playing') break;
       if (!engine.turn(data.state).includes(seat)) continue;
       if (!TOSS_PHASES.has(engine.view(data.state, null)?.phase)) data.misses[seat] += 1;
-      const next = data.misses[seat] >= MAX_MISSES ? null : engine.timeout(data.state, seat, rng);
+      const next = data.misses[seat] >= MAX_MISSES ? null : engine.timeout(data.state, seat, rngFor(data, seat, engine.view(data.state, null)?.phase === 'roll'));
       if (next === null) this.forfeit(seat, 'timeout');
       else data.state = next;
       if (data.status === 'playing') {
