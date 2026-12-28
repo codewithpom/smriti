@@ -7,10 +7,10 @@ import { onRequestPost } from '../../functions/api/debug/table/[id].js';
 const ID = 'abcdefghij';
 const KEY = 'k'.repeat(32);
 
-async function running() {
+async function running(game = 'uno') {
   const w = await world({ DEBUG_KEY: KEY });
   const players = ['u1', 'u2'].map((uid) => ({ uid, pid: '', label: uid }));
-  await w.env.TABLE.get(ID).fetch('https://live/init', { method: 'POST', body: JSON.stringify({ id: ID, game: 'uno', seats: 2, host: players[0], players, start: true }) });
+  await w.env.TABLE.get(ID).fetch('https://live/init', { method: 'POST', body: JSON.stringify({ id: ID, game, seats: 2, host: players[0], players, start: true }) });
   const call = (body = {}, key = KEY, env = w.env) => onRequestPost({ env, params: { id: ID }, request: new Request('https://site/x', { method: 'POST', headers: { 'x-debug-key': key }, body: JSON.stringify(body) }) });
   return { w, call };
 }
@@ -41,4 +41,18 @@ test('bad edits change nothing', async () => {
     assert.equal((await call(body)).status, 400);
   }
   assert.deepEqual(await (await call()).json(), before);
+});
+
+test('a picked Ludo roll is used once and only for that seat', async () => {
+  const { w, call } = await running('ludo');
+  const read = async (body) => (await call(body)).json();
+  assert.equal((await call({ op: 'die', seat: 0, die: 7 })).status, 400);
+  assert.equal((await call({ op: 'die', seat: 2, die: 6 })).status, 400);
+  const { turn } = await read();
+  assert.deepEqual((await read({ op: 'die', seat: turn, die: 6 })).dice, { [turn]: 6 });
+  const player = await w.join(w.table(ID), { uid: `u${turn + 1}`, pid: '' });
+  await player.say(JSON.stringify({ t: 'move', move: { roll: true } }));
+  const after = await read();
+  assert.equal(after.die, 6);
+  assert.deepEqual(after.dice, {});
 });
