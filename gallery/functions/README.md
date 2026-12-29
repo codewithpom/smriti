@@ -6,6 +6,12 @@ Before deployment, check the KV namespace id and Firebase project id in `wrangle
 
 Run the function unit tests with `node --test functions/tests/*.test.mjs` from `gallery/`.
 
+## Near You routes
+- `GET`, `PUT`, `DELETE /api/near/me`: the signed-in member's contact profile. The reg number and email come only from the verified token. PUT sends the profile; DELETE removes it and its help password.
+- `POST /api/near/help`: public help steps, with `step` set to `login` (email and help password), `near` (token and position) or `end` (token). Rate limits are enforced by the Worker, not here.
+- `POST /api/admin/near`: admin only. `{action: 'roster', people}` replaces the batch list; `{action: 'block', regno, blocked}` blocks or unblocks a member.
+- All Near You answers are `no-store`. Without the `NEAR` binding they answer 501.
+
 ## Ingest, upload status, and storage endpoints
 - `POST/GET/DELETE /api/admin/fb-cookies`: Facebook session cookies for the `scan` workflow. Write-only: `GET` returns presence, size and date, never the cookies. Stored under `secrets/fb-cookies.txt` (and the optional page URL under `secrets/fb-url.txt`) in the `PHOTOS` store.
 - `POST/GET /api/admin/scan`: dispatches to / reads the latest run of `.github/workflows/scan.yml`. Dispatches target `automation/scan`; the POST accepts `fetchFacebook`, `recluster`, `reembed`, and `migrateFrom` (`kv`, `r2`, or `firebase`).

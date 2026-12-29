@@ -17,6 +17,8 @@
 .ld-lede { margin: 0 0 22px; font-size: clamp(16px, 2.4vw, 19px); line-height: 1.5; color: var(--muted); max-width: 34em; }
 .ld-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .ld-cta { min-height: 52px; padding: 0 26px; font-size: 16px; border-radius: 999px; }
+.ld-help { min-height: 52px; padding: 0 22px; font-size: 16px; border: 2px solid var(--accent); border-radius: 999px; color: var(--accent); font-weight: 600; }
+@media (max-width: 480px) { .ld-cta, .ld-help { width: 100%; } }
 .ld-lock { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
 .ld-lock svg, .ld-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .ld-msg { margin: 10px 0 0; min-height: 1.2em; color: var(--negative); }
