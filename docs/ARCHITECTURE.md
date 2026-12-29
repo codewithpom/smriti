@@ -122,3 +122,34 @@ From `gallery/live`:
 
 - Server: `node gallery/live/dev/server.mjs [port]` (default 8790), then open `http://localhost:8790/?as=ua#/games`. `?as=` takes `ua` to `uh` for students or `adm` for an admin. It runs the real hub and tables with fabricated demo data and pretend logins, and serves the site from the repository. Reload the page after a browser edit, and restart the server after a server edit. `FAKE_SFU=1` turns on a pretend voice server, which handles signalling only, with no sound.
 - Phones: `python gallery/live/dev/phones.py <game> <players> --out <folder>`, with optional `--options '{"overs":5}'`, `--moves 8`, `--dark`, `--size 360x640` and `--port`. It needs `pip install playwright`. It saves pictures and checks that nothing scrolls. Without `--size` it uses 360x640, 390x844 and 412x915.
+
+## Near You (emergency contacts)
+For a batchmate whose phone is dead. They sign in on a borrowed phone with their school email and a separate help password, and see the numbers to call. One batch only (`NEAR_BATCH`).
+
+### Parts
+| File | Role |
+|---|---|
+| `gallery/live/src/near.js` | The `Near` class (Durable Object with SQLite, binding `NEAR`): roster, profiles, login, lookups, limits. |
+| `gallery/live/src/near-rank.js` | Ordering of the nearest people and the distance text. |
+| `gallery/functions/api/near/help.js` | Public help steps: login, nearby list, end. |
+| `gallery/functions/api/near/me.js` | Signed-in profile: read, save, remove. |
+| `gallery/functions/api/admin/near.js` | Admin: roster update and block. |
+| `gallery/js/views/near.js`, `gallery/js/views/help.js` | Profile page (signed in) and help page (`#/help`). |
+| `gallery/live/near-mail.gs` | Optional Apps Script that mails the owner when the help password is used. |
+
+### Where the data lives
+Each profile is one AES-256-GCM blob (phones, places, trusted list, email), in the `Near` object's SQLite storage on the live Worker. The key comes from `NEAR_KEY`. The help password is stored only as a PBKDF2-SHA256 hash. Numbers never appear in logs or errors.
+
+It is not in photo storage (KV, R2 or Firebase). Photo storage is copied by migrations and recovery backups, and its objects are reached by unguessable links. Contact details need encryption, login limits and deletion on request, which the Worker's object provides and photo storage does not.
+
+### Limits
+- A login lasts 10 minutes, with 2 looks at the nearby list each. At most 3 logins in 24 hours.
+- A look returns at most 10 people.
+- Wrong passwords: after 5 in a row for one person, the wait is 60 s and doubles up to 900 s. At most 20 wrong tries per hour from one address, and 8 a day from one address for the same person, so one attacker cannot keep a student locked out.
+- At most 5 trusted people. 1 or 2 places per profile.
+- The login mail goes to the owner at most 5 times a day per address.
+- Consumer Gmail allows about 100 recipients a day, which caps the alert mails for the whole batch.
+
+### What one stolen help password exposes
+The thief needs the school email and the help password. With both, they see the owner's parent's number at login. Each look then shows up to 10 batchmates with their numbers, parent numbers, Instagram, area and distance, and whether the owner trusts them. One login name is shown at most 20 new people a day and 40 a week, trusted ones not counted. The owner's own number and places are not shown. The owner gets a mail at each login if the alert is set up, and can change the password or remove the profile only after signing in with Google.
+

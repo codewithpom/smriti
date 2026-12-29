@@ -27,6 +27,7 @@ If that sounds like something you'd like to help with, you're very welcome. See 
 - **Storage switch.** Workers KV (free, no card, 1 GB) or R2 (free up to 10 GB, card on file), chosen with a radio button in Admin > Ingest. "Copy data now" migrates every key and verifies it.
 - **Crowd review.** Students answer short questions ("Is this Asha?", "Where was this taken?"). A weighted vote settles each one and disputes go to an admin. They can add a missing student or staff member, or mark a face as an unknown Maharaj or unknown staff.
 - **Google sign-in, locked to the batch.** Only verified `rkmv<registration number>@gmail.com` accounts that are on the roster get in. An admin can invite other emails and block accounts. An admin can also switch on approval mode, so each new student waits to be approved.
+- **Near You, for a dead phone.** A batchmate whose phone is dead signs in on a borrowed phone with their school email and a separate help password. They see their parent's number, the people they trust and the nearest batchmates, with a call link. The help password is set while signed in with Google. Its details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#near-you-emergency-contacts).
 - **Student uploads** with server-side validation and per-student quotas. Photos are processed straight away and published after admin approval.
 - **Admin dashboard.** Manage users, resolve disputes, review uploads, watch per-student stats, export settled answers.
 - **Unnamed people, named later.** Faces that match nobody are grouped automatically into stable unnamed people (the same group keeps its id between scans). Name a group once in Review and every face in it is labelled, like Google Photos and Immich.
@@ -128,6 +129,16 @@ The face pipeline needs `insightface`, `onnxruntime`, `numpy`, `scipy` and `pill
 5. Choose the approval mode in Admin > Users: `auto` (default) approves a roster student on first sign-in, `admin` leaves new users pending until you approve them.
 6. `gallery/pipeline/deploy_cloudflare.ps1 -Target <yours> -Deploy` builds `dist/`, renames images to unguessable names, uploads the data JSON to KV and deploys Pages.
 
+### Near You setup
+
+Near You needs the live Worker (see Automatic ingest below). It stores contact details of minors, so keep the key and the mail settings private.
+
+1. Make a key: 32 random bytes in base64, for example `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
+2. From `gallery/live`, run `npx wrangler secret put NEAR_KEY` and paste the key on the live Worker. Without it, every Near You call answers "not configured".
+3. Save a copy of the key in a password manager. Losing it makes the saved contacts unreadable, and nothing can recover them.
+4. Optional: deploy the login alert mail script in [`gallery/live/near-mail.gs`](gallery/live/near-mail.gs), then set `NEAR_MAIL_URL` and `NEAR_MAIL_KEY` with `wrangler secret put`. Without them, nobody gets a mail when their help password is used.
+5. After the first release, press **Update <batch> list** in Admin (the batch is `NEAR_BATCH` in `gallery/js/config.js`). Press it again whenever the batch list changes. A student who is missing from the list cannot sign in until the list is updated.
+
 ### Automatic ingest (GitHub Actions)
 
 After the first deploy, the `scan` workflow takes over processing and publishing for the real site. The default branch schedules and forwards scans; the pipeline runs from the `automation/scan` branch. Manual dispatches from the default branch are forwarded there with their selected options. The workflow never uses the repo's `wrangler.toml`, which binds the demo. It writes its own, binding `PHOTOS` to the chosen storage. The workflow's default `GITHUB_TOKEN` needs Actions write permission to dispatch the scan branch.
@@ -221,6 +232,7 @@ Tracked as [issues](https://github.com/codewithpom/smriti/issues). Highlights: b
 ## License and credits
 
 - Code: [MIT](LICENSE).
+- Area names and positions in `gallery/js/areas/`: [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). From the All India Pincode Directory, Department of Posts, Government of India (data.gov.in, GODL-India), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and [GeoNames](https://www.geonames.org) (CC BY 4.0). Built by `gallery/pipeline/build_areas.py`.
 - Demo faces: samples from the [SFHQ synthetic face set](https://www.kaggle.com/datasets/selfishgene/synthetic-faces-high-quality-sfhq-part-1) (StyleGAN2, CC0-1.0 on Kaggle). They depict nobody. Details in [`gallery/demo/README.md`](gallery/demo/README.md).
 - Face matching uses [InsightFace](https://github.com/deepinsight/insightface). Its pretrained models are published for non-commercial research use, which fits a volunteer project for a charity school but may not fit yours. Check their terms before you deploy.
 - Built on Firebase, Cloudflare Pages and Workers, `gallery-dl`, NetworkX and d3.

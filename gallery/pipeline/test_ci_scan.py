@@ -361,8 +361,8 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(ci_scan.pages_config({**env, "LIVE_WORKER": ""}), plain)
         live = ci_scan.pages_config({**env, "LIVE_WORKER": "smriti-live"})
         self.assertTrue(live.startswith(plain))
-        self.assertEqual(live.count("[[durable_objects.bindings]]"), 2)
-        for line in ('name = "HUB"', 'class_name = "Hub"', 'name = "TABLE"', 'class_name = "Table"',
+        self.assertEqual(live.count("[[durable_objects.bindings]]"), 3)
+        for line in ('name = "HUB"', 'class_name = "Hub"', 'name = "TABLE"', 'class_name = "Table"', 'name = "NEAR"', 'class_name = "Near"',
                      'script_name = "smriti-live"'):
             self.assertIn(line, live)
         with self.assertRaises(SystemExit):

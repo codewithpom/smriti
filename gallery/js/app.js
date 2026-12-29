@@ -26,6 +26,7 @@ const lazyViews = {
   chat: () => import('./views/chat.js'),
   games: () => import('./views/games.js'),
   diary: () => import('./views/diary.js'),
+  near: () => import('./views/near.js'),
 };
 const navFor = { person: 'people' };
 const REVIEW = location.hostname === '127.0.0.1' || DEMO; // local review server and the public demo: no sign-in gate
@@ -162,7 +163,7 @@ function setRoles(acc) {
   document.querySelectorAll('[data-role="admin"]').forEach((e) => { e.hidden = !acc.admin; });
   document.querySelectorAll('[data-sign-out]').forEach((e) => { e.hidden = acc.state === 'signed-out' || DEMO; });
   if (DEMO) document.querySelectorAll('[data-route="upload"]').forEach((e) => { e.hidden = true; }); // uploads need an account
-  if (REVIEW) document.querySelectorAll('[data-route="chat"], [data-route="games"]').forEach((e) => { e.hidden = true; });
+  if (REVIEW) document.querySelectorAll('[data-route="chat"], [data-route="games"], [data-route="near"]').forEach((e) => { e.hidden = true; });
 }
 
 // ---- live service: one hub socket, opened once the first screen is up and the browser is idle
@@ -302,13 +303,40 @@ function showChecking() {
   setNav('');
 }
 
+// #/help is public: it needs no sign-in and loads no gallery data, so it is handled before any access check.
+// '#view' is the skip link, which must not leave the page and wipe it.
+const onHelp = () => parse().parts[0] === 'help' || (current?.name === 'help' && location.hash === '#view');
+async function showHelp() {
+  closeMenu();
+  if (lightbox.isOpen()) lightbox.close();
+  fromBase = false;
+  stopLive();
+  document.body.classList.add('is-landing', 'is-help');
+  if (current?.name === 'help') return; // a later sign-in event must not wipe what was typed
+  current?.inst?.unmount?.();
+  current = null;
+  let mod;
+  try { mod = await import('./views/help.js'); } catch {
+    if (onHelp()) renderScreen('Could not load help',
+      el('p', { text: 'Check the internet and reload this page.' }),
+      el('p', {}, el('a', { class: 'btn btn-primary', href: 'tel:112' }, 'Call 112')));
+    return;
+  }
+  if (onHelp() && current?.name !== 'help') mountView('help', mod);
+}
+
 async function route() {
+  if (onHelp()) { await showHelp(); return; }
+  document.body.classList.remove('is-help');
+  if (current?.name === 'help') { current.inst.unmount(); current = null; }
   if (!access && !REVIEW) showChecking();
   const acc = await checkAccess();
+  if (onHelp()) return; // the address changed while waiting
   setRoles(acc);
   document.body.classList.toggle('is-landing', acc.state === 'signed-out'); // landing hides the nav: nothing to open yet
   if (acc.state !== 'ok') { stopLive(); showGate(acc); return; }
-  try { await load(); } catch (e) { showError(e); return; }
+  try { await load(); } catch (e) { if (!onHelp()) showError(e); return; }
+  if (onHelp()) return;
   const { parts, query } = parse();
   Object.assign(ctx, { parts, query });
   // Plain #/ is the Home feed; #/all and any filtered #/?... open the dated grid.
@@ -343,6 +371,7 @@ async function route() {
   }
   let mod;
   try { mod = views[key] || await lazyViews[key](); } catch (e) { showError(e); return; }
+  if (onHelp()) return;
   mountView(key, mod);
   startLive();
 }
@@ -396,6 +425,7 @@ function init() {
   if (DEMO) document.body.prepend(el('p', { class: 'muted small', role: 'note', style: { margin: '0', padding: '.5rem 1rem', textAlign: 'center', background: 'var(--surface-2, #eee)' } }, 'Demo with fabricated data. Faces are AI-generated (SFHQ, CC0) and nobody is real. Answers are not saved. ',
     el('a', { href: 'https://github.com/codewithpom/smriti', rel: 'noopener' }, 'Source code')));
   if (REVIEW) { route().then(showCount); return; }
+  if (onHelp()) route(); // do not wait for Firebase
   // Fires once on load and again on every sign-in or sign-out.
   onUser((user) => {
     if (user?.uid !== liveUid) stopLive(); // the socket belongs to one account
