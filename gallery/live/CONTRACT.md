@@ -254,3 +254,52 @@ Rules: everything except `music.time/join/leave` needs a joined socket (`not_lis
 
 Search: `search.list` with `part=snippet&type=video&videoEmbeddable=true&videoSyndicated=true&videoCategoryId=10&safeSearch=none&regionCode=IN&maxResults=15`, then `videos.list` `part=snippet,contentDetails,status` to drop anything `not_playable`. YouTube allows about 100 searches a day, so results are cached 7 days by lower-cased query. `add` checks with `videos.list` only, without the category limit.
 State and cache live in Hub SQLite so they survive hibernation. The queue advances by duration whenever it is next touched.
+
+# Near You (emergency contacts)
+
+Someone whose phone is dead signs in on a borrowed phone with their school email and a separate help password, and gets people to call. One batch only. Numbers are personal data of minors: they never appear in logs, errors or fixtures.
+
+Server: `src/near.js` (class `Near`, one object named `near`, binding `NEAR`) and `src/near-rank.js`. Secrets on the Worker: `NEAR_KEY` (base64, at least 32 bytes), optional `NEAR_MAIL_URL` and `NEAR_MAIL_KEY`. Without a valid `NEAR_KEY` every call answers 501 `not_configured`, except `/roster`, `/forget`, `/block` and `/end`. Never change `NEAR_KEY`: saved profiles become unreadable, and everyone has to set up again. Nothing here reads photo storage.
+
+## Object calls (`POST https://near/<path>`, JSON in, JSON out)
+Success is `{ok:true, ...}`; failure is `{ok:false, error}` with the status shown. `regno` is always a string of 4-6 digits.
+- `/roster {people:[{regno, pid, name, close:{<regno>: weight}}]}` replaces the member list -> `{people: n}`. Empty or malformed list -> 400 `bad_roster` and nothing changes. Someone missing from a later list keeps their saved profile, but cannot save, log in or appear until listed again.
+- `/me {regno}` -> `{member, blocked, profile: Profile|null, people:[{regno, name, weight}]}`. `people` is every other member, closest first then by name; empty for a non-member. `Profile` = `{phone, parentPhone, parentOk, instagram, places, trusted, lastUsed: ms|null}`; never the password.
+- `/save {regno, email, profile}` with `{phone, parentPhone, parentOk, instagram, places:[{label, pin, area, lat, lon}], trusted:[regno], password?}` -> `{}`. Without `password` the old one stays.
+  Errors: 403 `not_member`, 403 `blocked`; 400 `bad_phone`, `phone_needed` (own or parent), `parent_ok_needed` (parent number without `parentOk:true`), `bad_instagram`, `place_needed`, `bad_place`, `bad_trusted`, `password_needed` (first save), `weak_password` with `why: short|common|personal`.
+- `/forget {regno}` deletes the profile, its password and open sessions -> `{}`.
+- `/block {regno, blocked}`: `true` does what `/forget` does and refuses later saves; `false` allows them again -> `{}`.
+- `/login {who, password, ip}` -> `{token, until: ms, name, parentPhone, usesLeft}`. `who` is `rkmv<regno>@gmail.com` or the bare reg number, any case, spaces trimmed.
+  401 `wrong_login` (same for unknown people, people with no profile, unlisted, blocked), 429 `wait` with `retry` (seconds), 429 `daily_limit` (only after a correct password).
+- `/near {token, lat, lon}` -> `{people: [Contact], looksLeft}`. 401 `session_over`, 400 `bad_location`, 429 `no_looks_left`.
+  `Contact` = `{name, area, distance, trusted, phone, parentPhone, instagram}`; missing values are `''`. No reg number, PIN code or coordinates.
+- `/end {token}` -> `{}` always.
+
+## Rules
+- Phones: Indian mobiles. Spaces, dashes, `+91` and a leading `0` are accepted; stored and returned as `91XXXXXXXXXX` (first digit after 91 is 6-9).
+- Instagram: optional `@`, then 1-30 of `A-Za-z0-9._`; returned without `@`.
+- Places: 1 or 2. `label` is `Home`, `Hostel` or `Other`; `pin` 6 digits not starting with 0; `area` 1-60 characters of letters, marks, digits, space and `.,'()&/-`; coordinates inside India (lat 6-38, lon 68-98), rounded to 2 decimals before storing.
+- Trusted: at most 5 different members, not oneself.
+- Password: 10-100 characters after trimming. `personal` when it holds the reg number, a part of the name with 4+ letters (any case), or the digits of the own or parent's number. `common` for one repeated character, runs like 1234567890 or abcdefghij, or a well-known base (password, qwerty, iloveyou, welcome, admin, narendrapur, ramakrishna, smriti, mission) followed only by digits or symbols.
+- Stored: PBKDF2-SHA256, 100,000 rounds, 16 random bytes of salt, over HMAC(pepper, password). The rest of the profile, with the email, is one AES-256-GCM blob with a fresh IV and the reg number as additional data. The encryption key, pepper and address key come from `NEAR_KEY` by HKDF with different labels.
+- Unknown people cost the same hash work as known ones.
+- Wrong tries per `who`: after the 5th, wait 60 s, then double for each further wrong try up to 900 s. A try made while waiting is refused unchecked and does not lengthen the wait. A correct login clears the count; so does a day without wrong tries. Tries are counted before the hash is awaited, so parallel requests cannot get extra guesses. Saving a new password while signed in also clears the count.
+- Wrong tries per address: 20 in an hour, then `wait`. One address gets 8 a day for the same `who`; after that it is refused without adding to that person's count, so it cannot keep them locked out. IPv6 counts by /64. Only a keyed hash of the address is stored.
+- A login lasts 10 minutes. 3 logins in any 24 hours. 2 `/near` calls per login. Only a hash of the token is stored.
+- `/near` returns at most 10 people: trusted ones first (by distance), then the rest by distance step, closeness, name. A person with two places counts by the nearer one, and `area` is that place.
+- One person's logins show at most 20 new people in 24 hours and 40 in 7 days, trusted ones not counted. After that `/near` picks from trusted and already seen people. Deleting and saving again does not reset this.
+- Distance text by kilometres: under 2 `under 2 km`, under 4 `about 3 km`, under 7.5 `about 5 km`, under 15 `about 10 km`, under 27 `about 20 km`, under 50 `about 35 km`, otherwise `50+ km`. The caller's position is rounded to 2 decimals and never stored.
+- After each correct login the owner gets a mail: `POST NEAR_MAIL_URL {key, to, when}` through `ctx.waitUntil`. Failure or missing settings never affect the login. A correct password over the daily limit also sends one, at most once a day, and counts for `lastUsed`.
+- Expired sessions, old counts and old uses are deleted as calls come in.
+
+## Pages routes
+Body limit 8 KB (admin 1 MB); all answers `no-store`; object errors pass through with their status. Without the `NEAR` binding: 501 `not_configured`. Broken JSON: 400 `bad_request`. An unexpected failure: 502 `unavailable`, with no detail.
+- `GET|PUT|DELETE /api/near/me`: `requireApproved`; the reg number and email come only from the verified token. No reg number -> 403 `not_member`. PUT's body is the profile.
+- `POST /api/near/help {step:'login', who, password}`, `{step:'near', token, lat, lon}`, `{step:'end', token}`: public. `ip` comes only from `CF-Connecting-IP`.
+- `POST /api/admin/near {action:'roster', people}` or `{action:'block', regno, blocked}`: `requireAdmin`.
+
+## Browser
+- `js/near-text.js` (pure): `callLink(phone)` -> `tel:+91...`; `mapLink(lat, lon)` -> `https://www.google.com/maps/search/?api=1&query=<lat>%2C<lon>`; `helpMessage(name, spot|null)`; `whatsappLink(phone, text)` -> `https://wa.me/<phone>?text=<encoded>`; `roundSpot({lat, lon})` -> 2 decimals; `localPhone(phone)` -> `98765 43210` style.
+- `js/areas.js`: `areasForPin(pin)` -> `[{area, district, pin, lat, lon}]`; `findAreas(text)` -> up to 8 of the same, West Bengal only, names starting with the text first. Data: `js/areas/<first two PIN digits>.json` = `{pin: [[area, district, lat, lon], ...]}`. Unknown PIN -> `[]`; a failed download rejects.
+- `js/near-roster.js` (pure): `nearRoster(people, edges, batch)` -> the `/roster` list: students of that batch with a reg number; `close` holds each one's 40 strongest edges inside the list.
+- Exact coordinates stay in the page, only for the WhatsApp message. The help page writes nothing to storage.

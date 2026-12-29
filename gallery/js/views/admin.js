@@ -1,6 +1,9 @@
 import { el, imgUrl } from '../util.js';
 import { getToken, isAdmin, currentProfile } from '../auth.js';
-import { getProgress, listAllVotes, listOverrides, listUsers, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode, listExtraStaff, setExtraStaffStatus, deleteExtraStaff } from '../admin-data.js';
+import { getProgress, listAllVotes, listOverrides, listUsers, setUserStatus, seedRoster, addRoster, approveUsers, listExtraPeople, updateExtraPerson, deleteExtraPerson, approveExtraPerson, getApprovalMode, setApprovalMode, listExtraStaff, setExtraStaffStatus, deleteExtraStaff, nearAdmin } from '../admin-data.js';
+import { load as loadStore } from '../store.js';
+import { NEAR_BATCH } from '../config.js';
+import { nearRoster } from '../near-roster.js';
 import { settle } from '../votes.js';
 
 const TABS = ['Users', 'Disputes', 'Uploads', 'Ingest', 'Stats', 'New people', 'Export'];
@@ -135,9 +138,24 @@ export function mount(root, ctx) {
     const approveAll = button(`Approve all pending (${pending.length})`, async () => {
       if (!pending.length) return;
       if (!armed) { armed = true; approveAll.textContent = `Click again to approve ${pending.length} users`; return; }
-      try { await approveUsers(pending.map((u) => u.uid)); status.textContent = `${pending.length} users approved.`; await render(); }
+      try {
+        await approveUsers(pending.map((u) => u.uid));
+        const failed = await syncNear(pending, false);
+        status.textContent = `${pending.length} users approved.`; await render(); applyNear(failed, `${pending.length} users approved`);
+      }
       catch (e) { status.textContent = e.message; }
     });
+    const nearBtn = button(`Update ${NEAR_BATCH} list`, async () => {
+      nearBtn.disabled = true;
+      try {
+        await loadStore();
+        const people = nearRoster(ctx.store.people, ctx.store.graph.edges, NEAR_BATCH);
+        const result = await nearAdmin({ action: 'roster', people });
+        status.textContent = `Near You list updated: ${result.people ?? people.length} people in ${NEAR_BATCH}.`;
+      } catch (e) {
+        status.textContent = e.status === 501 ? 'Near You is switched off, so nothing was changed.' : `Near You list was not updated. ${e.message} Try again.`;
+      } finally { nearBtn.disabled = false; }
+    }, 'btn btn-quiet');
     const seed = button('Import roster from gallery data', async () => {
       try {
         const token = await getToken();
@@ -154,15 +172,54 @@ export function mount(root, ctx) {
         if (added) emails.value = '';
       } catch (e) { status.textContent = e.message; }
     });
-    body.append(el('h2', { text: 'Users' }), toggle, el('div', { class: 'rv-actions' }, seed, approveAll),
+    body.append(el('h2', { text: 'Users' }), toggle, el('div', { class: 'rv-actions' }, seed, nearBtn, approveAll),
       el('label', { class: 'muted small', text: 'Add students or invited emails (one per line, or comma-separated)' }), emails, el('div', { class: 'rv-actions' }, addBtn), el('ul', { class: 'plain admin-list' }, list.map((u) => el('li', {},
       el('span', { class: 'admin-main' }, el('strong', { text: u.email || u.uid }), el('span', { class: 'muted small', text: `${u.pid || ''} · ${u.status}` })),
-      u.status !== 'approved' && button('Approve', () => changeUser(u.uid, 'approved')),
-      u.status !== 'blocked' && button('Block', () => changeUser(u.uid, 'blocked'), 'btn btn-quiet')))));
+      u.status !== 'approved' && button('Approve', () => changeUser(u, 'approved')),
+      u.status !== 'blocked' && button('Block', () => changeUser(u, 'blocked'), 'btn btn-quiet'),
+      // Always there, so a failed Near You update can be repeated after a reload.
+      u.status === 'blocked' && regnoOf(u) && button('Block in Near You again', async () => {
+        const failed = await syncNear([u], true);
+        status.textContent = 'Blocked in Near You.';
+        applyNear(failed, 'Still blocked in the gallery');
+      }, 'btn btn-quiet')))));
   }
-  async function changeUser(uid, statusValue) {
-    try { await setUserStatus(uid, statusValue); status.textContent = 'User updated.'; await render(); }
-    catch (e) { status.textContent = e.message; }
+  async function changeUser(user, statusValue) {
+    // Numbers of others are closed first, and opened last.
+    const blocking = statusValue === 'blocked';
+    let failed = blocking ? await syncNear([user], true) : [];
+    try { await setUserStatus(user.uid, statusValue); }
+    catch (e) { status.textContent = e.message; applyNear(failed, e.message); return; }
+    if (!blocking) failed = await syncNear([user], false);
+    await render();
+    status.textContent = 'User updated.';
+    applyNear(failed);
+  }
+  // Registration number of a student account: the saved profile first, else the rkmv address. Guests have none.
+  const regnoOf = (u) => u.regno || /^rkmv(\d+)@gmail\.com$/.exec(String(u.email || '').toLowerCase())?.[1] || '';
+  // Mirrors block state into Near You. Returns {u, blocked} for each user it could not update.
+  // A 501 means Near You is switched off, which is not a failure.
+  async function syncNear(list, blocked) {
+    const failed = [];
+    for (const u of list) {
+      const regno = regnoOf(u);
+      if (!regno) continue;
+      try { await nearAdmin({ action: 'block', regno, blocked }); }
+      catch (e) { if (e.status !== 501) failed.push({ u, blocked }); }
+    }
+    return failed;
+  }
+  // Shows which users Near You missed, with a retry. `lead` is what the admin action did, e.g. "User updated".
+  function applyNear(failed, lead = 'User updated') {
+    if (!failed.length) return;
+    const names = failed.map((f) => f.u.email || f.u.uid).join(', ');
+    const retry = button('Try again', async () => {
+      const still = [];
+      for (const f of failed) still.push(...(await syncNear([f.u], f.blocked)));
+      if (still.length) applyNear(still, lead);
+      else status.textContent = 'Near You is updated.';
+    });
+    status.replaceChildren(`${lead}, but Near You was not updated for ${names}. `, retry);
   }
   async function disputes() {
     const [{ disputed = [] }, votes, overrides] = await Promise.all([getProgress(), listAllVotes(), listOverrides()]);

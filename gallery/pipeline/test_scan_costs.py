@@ -125,7 +125,7 @@ class DataVersionTest(Setup):
         versions = "photos:" + "a" * 16
         settings = tomllib.loads(ci_scan.pages_config(env, versions))
         self.assertEqual(settings["vars"]["WEB_FILES"], versions)
-        self.assertEqual(len(settings["durable_objects"]["bindings"]), 2)
+        self.assertEqual(len(settings["durable_objects"]["bindings"]), 3)
         self.assertNotIn("WEB_FILES", tomllib.loads(ci_scan.pages_config(env))["vars"])
 
     def test_no_extra_copies_are_stored(self):

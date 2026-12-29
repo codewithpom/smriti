@@ -12,10 +12,20 @@ class_name = "Hub"
 name = "TABLE"
 class_name = "Table"
 
+[[durable_objects.bindings]]
+name = "NEAR"
+class_name = "Near"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Hub", "Table"]
 
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Near"]
+
 # Voice through Cloudflare Realtime. Set these as secrets (`wrangler secret put <NAME>`), never in this file:
 # SFU_APP_ID and SFU_APP_SECRET (without them: direct calls at tables, no common room),
 # TURN_KEY_ID and TURN_KEY_TOKEN (without them: STUN only).
+#
+# Near You contacts (CONTRACT.md), secrets too: NEAR_KEY (without it: off), NEAR_MAIL_URL and NEAR_MAIL_KEY (without them: no mail).

@@ -70,6 +70,7 @@ export function renderLanding(view, { onSignIn }) {
         el('h1', { class: 'ld-title', tabindex: '-1' }, 'Every memory from the batch, in one private place.'),
         el('p', { class: 'ld-lede' }, 'The photos are hidden until you sign in. Use your registered school Google account to see them.'),
         el('div', { class: 'ld-actions' }, cta,
+          el('a', { class: 'btn ld-help', href: '#/help' }, 'Phone dead? Get help'),
           el('span', { class: 'ld-lock' }, html(ICON.lock), 'Members only')),
         msg),
       el('div', { class: 'ld-visual' }, html(HERO))),

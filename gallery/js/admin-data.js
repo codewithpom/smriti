@@ -2,6 +2,7 @@ import { getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.
 import {
   collection, deleteDoc, doc, getDoc, getDocs, getFirestore, limit, orderBy, query, serverTimestamp, setDoc, startAfter, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getToken } from './auth.js';
 
 const db = getFirestore(getApp());
 
@@ -120,4 +121,19 @@ export function updateExtraPerson(pid, name) {
 
 export function deleteExtraPerson(pid) {
   return deleteDoc(doc(db, 'people_extra', pid));
+}
+
+// Admin only: Near You admin calls (POST /api/admin/near). Throws with .status (0 when unreachable) and .code.
+export async function nearAdmin(body) {
+  const token = await getToken();
+  if (!token) throw Object.assign(new Error('Please sign in again.'), { status: 401 });
+  let response;
+  try {
+    response = await fetch('/api/admin/near', { method: 'POST', cache: 'no-store', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw Object.assign(new Error('Could not reach Near You.'), { status: 0 });
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok === false) throw Object.assign(new Error(data.error || `Request failed (${response.status}).`), { status: response.status, code: data.error });
+  return data;
 }

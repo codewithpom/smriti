@@ -512,8 +512,8 @@ def pages_config(env, web_files=""):
         lines.append(f'WEB_FILES = "{web_files}"')
     lines.extend(["", "[ai]", 'binding = "AI"'])   # search by meaning (functions/api/meaning.js)
     if values["LIVE_WORKER"]:
-        # Chat and games live in a separate Worker; Pages only binds its Durable Objects.
-        for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table")):
+        # Chat, games and Near You live in a separate Worker; Pages only binds its Durable Objects.
+        for binding_name, class_name in (("HUB", "Hub"), ("TABLE", "Table"), ("NEAR", "Near")):
             lines.extend(["", "[[durable_objects.bindings]]", f'name = "{binding_name}"',
                           f'class_name = "{class_name}"', f'script_name = "{values["LIVE_WORKER"]}"'])
     return "\n".join(lines) + "\n"
